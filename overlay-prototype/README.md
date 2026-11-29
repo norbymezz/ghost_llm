@@ -11,6 +11,51 @@ Prototipo experimental para Windows que combina un módulo nativo en C (Win32) c
 
 El contrato C se mantiene independiente de Python. El wrapper `ctypes` utiliza UTF-8 para el intercambio de texto.
 
+### Interacción con el overlay
+
+La ventana overlay admite controles independientes de la captura:
+
+- Movimiento horizontal y vertical.
+- Redimensionamiento proporcional.
+- Control de opacidad.
+- Mostrar y ocultar la ventana.
+- Limpieza del texto mostrado.
+
+La geometría de la ventana y la región de captura se mantienen actualmente independientes.
+
+#### Atajos globales
+
+Todos los controles utilizan `Ctrl+Alt` como modificadores:
+
+| Acción | Teclas |
+|---|---|
+| Mostrar / ocultar | F6 |
+| Capturar región | F9 |
+| Limpiar texto | F10 |
+| Mover | Flechas |
+| Aumentar tamaño | Numpad `+` |
+| Reducir tamaño | Numpad `-` |
+| Aumentar opacidad | Page Up |
+| Reducir opacidad | Page Down |
+
+Los códigos de tecla virtual de Win32 se configuran desde `PipelineConfig`. En notebooks, las teclas del teclado numérico pueden requerir el uso de `Fn`.
+
+#### API nativa
+
+La DLL expone las siguientes funciones para controlar la geometría y la transparencia:
+
+- `ov_set_position(int x, int y)`: establece la posición de la ventana.
+- `ov_set_size(int width, int height)`: establece sus dimensiones.
+- `ov_set_opacity(int alpha)`: establece su opacidad, con valores entre 0 (transparente) y 255 (opaco).
+
+Estas funciones están disponibles desde Python mediante los métodos correspondientes de `OverlayBridge`:
+
+- `set_position(x, y)`
+- `set_size(width, height)`
+- `set_opacity(alpha)`
+
+El redimensionamiento solicita la invalidación y actualización de la superficie de la ventana para evitar restos visuales de dimensiones anteriores.
+
 ## OCR
 
 El pipeline admite motores OCR desacoplados mediante el protocolo `FrameOcrEngine`.
@@ -62,14 +107,20 @@ El OCR reconoce texto, pero no garantiza reconstruir fielmente:
 
 La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
 
-
 ## Estado actual
 
 Implementado y probado:
 
 - Creación y control de la ventana overlay.
 - Exclusión de la ventana overlay de las capturas compatibles con `WDA_EXCLUDEFROMCAPTURE`.
-- Atajos globales para mostrar/ocultar, capturar y limpiar.
+- Atajos globales para mostrar/ocultar, capturar, limpiar, mover, redimensionar y ajustar la opacidad.
+- API nativa para modificar posición, dimensiones y opacidad de la ventana.
+- Integración de las funciones de control mediante `ctypes` en `OverlayBridge`.
+- Movimiento del overlay mediante las flechas del teclado.
+- Redimensionamiento mediante las teclas de suma y resta del teclado numérico.
+- Control de opacidad mediante Page Up y Page Down.
+- Límites mínimos de dimensiones y opacidad para evitar que la ventana desaparezca.
+- Repintado de la superficie de la ventana después del redimensionamiento.
 - Captura de regiones de pantalla mediante Win32 GDI.
 - Transferencia de imágenes BGRA desde C hacia Python.
 - Conversión BGRA/RGBA y exportación de diagnóstico a PNG.
@@ -79,7 +130,11 @@ Implementado y probado:
 - Motor OCR configurable y stub para pruebas.
 - Visualización de resultados OCR en el overlay.
 
-La captura, el guardado PNG y el reconocimiento OCR local están implementados y probados. La fidelidad del reconocimiento sobre código fuente todavía requiere evaluación.
+La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
+
+La geometría del overlay todavía no controla automáticamente la geometría de captura: ambas se configuran de manera independiente.
+
+La fidelidad del reconocimiento sobre código fuente todavía requiere evaluación.
 
 ## Construcción
 
@@ -95,7 +150,7 @@ Requiere CMake y un compilador C compatible con Windows.
 
 Desde la raíz del repositorio:
 
-```
+```powershell
 python .\overlay-prototype\orchestrator\run_pipeline.py
 ```
 
@@ -103,12 +158,10 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 
 ## Pendiente
 
-### Interfaz del overlay
-- Movimiento mediante atajos de teclado.
-- Redimensionamiento del overlay.
-- Control de transparencia.
-- Ajuste independiente de la región de captura.
-- Revisión del escalado DPI de Windows.
+### Interfaz del overlay y captura
+- Sincronizar opcionalmente la geometría del overlay con la región de captura.
+- Permitir ajustar la región de captura de manera independiente cuando sea necesario.
+- Revisar el escalado DPI de Windows.
 
 ### OCR
 - Evaluar fidelidad sobre código fuente.
