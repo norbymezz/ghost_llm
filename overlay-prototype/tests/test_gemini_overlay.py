@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,16 +16,32 @@ def main() -> None:
 
     with OverlayBridge() as overlay:
         overlay.set_visible(True)
-        overlay.set_text("Consultando Gemini...", OvState.THINKING)
+        overlay.set_text("Esperando un prompt...", OvState.IDLE)
 
-        response = llm.generate(
-            "Explicá en español, en no más de tres líneas, "
-            "qué es un modelo de lenguaje."
-        )
+        while True:
+            try:
+                prompt = input("\nPrompt (o /salir): ").strip()
 
-        overlay.set_text(response, OvState.STREAMING)
+                if prompt.lower() == "/salir":
+                    break
 
-        time.sleep(10)
+                if not prompt:
+                    continue
+
+                overlay.set_text("Consultando Gemini...", OvState.THINKING)
+
+                try:
+                    response = llm.generate(prompt)
+                    overlay.set_text(response, OvState.STREAMING)
+                    print("\nRespuesta:\n", response)
+
+                except Exception as error:
+                    message = f"Error al consultar Gemini: {error}"
+                    overlay.set_text(message, OvState.ERROR)
+                    print(message)
+
+            except (KeyboardInterrupt, EOFError):
+                break
 
 
 if __name__ == "__main__":

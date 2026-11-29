@@ -107,6 +107,69 @@ El OCR reconoce texto, pero no garantiza reconstruir fielmente:
 
 La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
 
+## Integración LLM: Google Gemini
+
+Se implementó una primera integración experimental que permite ingresar prompts desde la consola, enviarlos a Google Gemini y visualizar las respuestas en la ventana overlay.
+
+### Arquitectura actual
+
+```text
+[Console Input]
+      │
+      ▼
+[GeminiClient]
+      │
+      ▼
+[Google Gemini API]
+      │
+      ▼
+[OverlayBridge]
+      │
+      ▼
+[Win32 Overlay]
+```
+
+La interacción permite realizar consultas sucesivas sin reiniciar el programa. Los errores de consulta se muestran en la consola y en el overlay.
+
+### Modelo configurado
+
+Modelo utilizado y probado:
+
+- `gemini-3.5-flash-lite`
+
+Otros modelos ensayados:
+
+- `gemini-3.8-flash`: respondió `503 UNAVAILABLE` por alta demanda.
+- `gemini-flash-latest`: respondió `503 UNAVAILABLE` por alta demanda.
+
+Estos errores corresponden a disponibilidad del servicio, no a fallos de la integración local. El modelo activo puede cambiarse al inicializar `GeminiClient`.
+
+### Dependencias y configuración
+
+La integración utiliza el SDK oficial `google-genai`.
+
+Instalación:
+
+```powershell
+python -m pip install google-genai
+```
+
+La autenticación requiere una clave de Google AI Studio almacenada en la variable de entorno `GEMINI_API_KEY`.
+
+No se debe incluir la clave en el código fuente ni en el repositorio.
+
+### Ejecución de la prueba interactiva
+
+Desde la raíz del repositorio:
+
+```powershell
+python .\overlay-prototype\tests\test_gemini_overlay.py
+```
+
+El programa solicita prompts en la consola y muestra las respuestas completas en el overlay. Permite realizar consultas sucesivas sin reiniciar la aplicación. La respuesta se recibe completa antes de actualizar el overlay. El estado `STREAMING` se utiliza actualmente como etiqueta visual y no implica transmisión incremental de tokens.
+
+Para finalizar, ingresar `/salir` en la consola.
+
 ## Estado actual
 
 Implementado y probado:
@@ -129,6 +192,8 @@ Implementado y probado:
 - Integración de Tesseract OCR 5 mediante Python.
 - Motor OCR configurable y stub para pruebas.
 - Visualización de resultados OCR en el overlay.
+- Integración experimental de Google Gemini mediante `GeminiClient`.
+- Envío de prompts desde la consola y visualización de respuestas en el overlay.
 
 La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
 
@@ -169,4 +234,6 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 - Medir latencia y rendimiento bajo carga.
 
 ### Evolución
-- Evaluar integración de STT y LLM.
+- Integrar `GeminiClient` con `OverlayPipeline`.
+- Ejecutar las consultas LLM en un worker para no bloquear el procesamiento de eventos y atajos.
+- Evaluar la incorporación de STT.
