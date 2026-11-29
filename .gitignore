@@ -10,3 +10,6 @@ overlay-prototype/native/build/
 
 # Diagnostic captures
 debug_captures/
+
+# Python virtual environment
+.venv/
