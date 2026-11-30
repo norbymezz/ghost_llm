@@ -117,13 +117,13 @@ El pipeline permite capturar audio desde el micrófono, transcribirlo mediante G
 
 El procesamiento posterior a la captura se ejecuta en un worker, evitando bloquear el manejo de eventos de la aplicación.
 
-- **Entrada actual:** micrófono local.
+- **Entradas de audio:** micrófono local o loopback del audio del sistema.
 - **STT:** Google Gemini.
 - **LLM:** Google Gemini.
 - **Salida:** respuesta textual en el overlay.
 - **Atajo:** `Ctrl+Alt+F7` para iniciar y detener la captura.
 
-La captura de voz remota mediante el audio del sistema, independientemente de la aplicación de reuniones utilizada, queda pendiente.
+La captura de audio del sistema se implementa mediante loopback del dispositivo de salida predeterminado, sin depender de la aplicación que reproduce el audio.
 
 ### Arquitectura actual
 
@@ -208,6 +208,10 @@ Implementado y probado:
 - Visualización de resultados OCR en el overlay.
 - Integración experimental de Google Gemini mediante `GeminiClient`.
 - Envío de prompts desde la consola y visualización de respuestas en el overlay.
+- Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
+- Selección de la fuente de audio desde `run_pipeline.py`.
+- Transcripción de audio mediante Google Gemini STT.
+- Integración del flujo STT → LLM en `OverlayPipeline`, con ejecución en un worker y visualización de la respuesta en el overlay.
 
 La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
 
@@ -248,4 +252,3 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 - Medir latencia y rendimiento bajo carga.
 
 ### Evolución
-- Implementar la captura de audio remoto (audio del sistema), independiente de la aplicación de reuniones utilizada.
