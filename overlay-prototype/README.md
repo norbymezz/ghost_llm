@@ -111,6 +111,20 @@ La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
 
 Se implementó una primera integración experimental que permite ingresar prompts desde la consola, enviarlos a Google Gemini y visualizar las respuestas en la ventana overlay.
 
+## Pipeline de audio: STT + LLM
+
+El pipeline permite capturar audio desde el micrófono, transcribirlo mediante Google Gemini STT y enviar el texto resultante a Gemini LLM junto con un contexto de sistema. La respuesta se muestra en el overlay.
+
+El procesamiento posterior a la captura se ejecuta en un worker, evitando bloquear el manejo de eventos de la aplicación.
+
+- **Entrada actual:** micrófono local.
+- **STT:** Google Gemini.
+- **LLM:** Google Gemini.
+- **Salida:** respuesta textual en el overlay.
+- **Atajo:** `Ctrl+Alt+F7` para iniciar y detener la captura.
+
+La captura de voz remota mediante el audio del sistema, independientemente de la aplicación de reuniones utilizada, queda pendiente.
+
 ### Arquitectura actual
 
 ```text
@@ -234,6 +248,4 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 - Medir latencia y rendimiento bajo carga.
 
 ### Evolución
-- Integrar `GeminiClient` con `OverlayPipeline`.
-- Ejecutar las consultas LLM en un worker para no bloquear el procesamiento de eventos y atajos.
-- Evaluar la incorporación de STT.
+- Implementar la captura de audio remoto (audio del sistema), independiente de la aplicación de reuniones utilizada.
