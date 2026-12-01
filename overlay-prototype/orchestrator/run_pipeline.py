@@ -14,8 +14,17 @@ from orchestrator.tesseract_ocr import TesseractOcrEngine
 from orchestrator.audio import MicrophoneCapture, SystemAudioCapture
 from orchestrator.stt import GeminiSpeechToTextClient
 from orchestrator.llm.gemini import GeminiClient
+from orchestrator.config_window import show_config_window
+from orchestrator.session_context import build_system_context
 
 def main() -> None:
+    options = show_config_window()
+
+    if options is None:
+        print("Inicio cancelado por el usuario.")
+        return
+
+    system_context = build_system_context(options)
     overlay_cfg = OverlayConfig(
         x=80,
         y=80,
@@ -30,6 +39,7 @@ def main() -> None:
         capture_y=0,
         capture_width=640,
         capture_height=360,
+        system_context=system_context,
     )
     ocr_engine = TesseractOcrEngine(
         lang="eng",

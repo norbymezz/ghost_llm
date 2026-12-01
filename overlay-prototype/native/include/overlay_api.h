@@ -24,7 +24,8 @@ typedef enum {
     OV_ERR_INIT_FAILED = -2,
     OV_ERR_NOT_INITIALIZED = -3,
     OV_ERR_BUFFER_TOO_SMALL = -4,
-    OV_ERR_CAPTURE_FAILED = -5
+    OV_ERR_CAPTURE_FAILED = -5,
+    OV_ERR_SHUTDOWN_FAILED = -6
 } OvStatus;
 
 /* Estados visuales del overlay */
@@ -68,7 +69,7 @@ typedef void (*OvHotkeyCallback)(int hotkey_id, void* user_data);
 
 /* Ciclo de vida */
 OV_API int ov_init(const OvConfig* cfg);
-OV_API void ov_shutdown(void);
+OV_API int ov_shutdown(void);
 
 /* Control de ventana y renderizado */
 OV_API int ov_set_visible(int visible);

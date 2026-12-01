@@ -156,20 +156,16 @@ int ov_unregister_hotkey(int hotkey_id) {
 
 void ov_internal_unregister_all_hotkeys(void) {
     HWND hwnd = ov_internal_get_hwnd();
+    int hotkey_ids[MAX_HOTKEYS];
+    int count = 0;
 
     ensure_lock();
     EnterCriticalSection(&g_hk_lock);
 
     for (int i = 0; i < MAX_HOTKEYS; ++i) {
         if (g_hotkeys[i].active) {
-            if (hwnd) {
-                SendMessageW(
-                    hwnd,
-                    WM_OV_UNREGISTER_HOTKEY,
-                    (WPARAM)g_hotkeys[i].hotkey_id,
-                    0
-                );
-            }
+            hotkey_ids[count++] = g_hotkeys[i].hotkey_id;
+
             g_hotkeys[i].active = 0;
             g_hotkeys[i].hotkey_id = 0;
             g_hotkeys[i].modifiers = 0;
@@ -181,4 +177,15 @@ void ov_internal_unregister_all_hotkeys(void) {
     g_user_data = NULL;
 
     LeaveCriticalSection(&g_hk_lock);
+
+    if (hwnd) {
+        for (int i = 0; i < count; ++i) {
+            PostMessageW(
+                hwnd,
+                WM_OV_UNREGISTER_HOTKEY,
+                (WPARAM)hotkey_ids[i],
+                0
+            );
+        }
+    }
 }

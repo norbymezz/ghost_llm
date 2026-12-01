@@ -82,9 +82,11 @@ class PipelineConfig:
     audio_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
     audio_vk: int = VK_F7
     system_context: str = (
-        "Respond to the user's input as a general-purpose assistant. "
+        #"Respond to the user's input as a general-purpose assistant. "
+        "You are an applicant for a data annotator position. "
         "Always reply in the same language as the user's input. "
-        "Keep responses concise and focused."
+        "Keep responses concise and focused using STAR method."
+        "Use no more than 150 words. "
     )
 
     poll_timeout_s: float = 0.05
@@ -428,8 +430,7 @@ class OverlayPipeline:
     def run(self) -> None:
         self._stop_event.clear()
 
-        with OverlayBridge() as bridge:
-            bridge.init(self.overlay_cfg)
+        with OverlayBridge(config=self.overlay_cfg) as bridge:
             bridge.register_hotkey_callback(self._enqueue_hotkey)
 
             bridge.register_hotkey(

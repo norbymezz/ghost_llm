@@ -30,6 +30,7 @@ typedef struct {
     volatile LONG shutting_down;
 
     CRITICAL_SECTION text_lock;
+    int text_lock_ready;
     char text_utf8[MAX_TEXT_BYTES];
     int state_code;
 
@@ -287,6 +288,12 @@ static DWORD WINAPI overlay_thread_main(LPVOID param) {
     g_ov.hwnd = hwnd;
     InterlockedExchange(&g_ov.initialized, 1);
     SetEvent(g_ov.ready_event);
+    if (InterlockedCompareExchange(&g_ov.shutting_down, 0, 0) == 1) {
+        DestroyWindow(hwnd);
+        g_ov.hwnd = NULL;
+        InterlockedExchange(&g_ov.initialized, 0);
+        return 0;
+    }
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -306,42 +313,66 @@ int ov_init(const OvConfig* cfg) {
     if (InterlockedCompareExchange(&g_ov.initialized, 0, 0) == 1) {
         return OV_OK;
     }
-
+    if (g_ov.thread || g_ov.ready_event || g_ov.text_lock_ready) {
+        return OV_ERR_SHUTDOWN_FAILED;
+    }
     memset(&g_ov, 0, sizeof(g_ov));
     g_ov.cfg = *cfg;
     g_ov.state_code = OV_STATE_IDLE;
     snprintf(g_ov.text_utf8, sizeof(g_ov.text_utf8), "Ventana lista. Esperando eventos...");
 
     InitializeCriticalSection(&g_ov.text_lock);
+    g_ov.text_lock_ready = 1;
 
     g_ov.ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!g_ov.ready_event) {
         DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
         return OV_ERR_INIT_FAILED;
     }
 
     g_ov.thread = CreateThread(NULL, 0, overlay_thread_main, NULL, 0, &g_ov.thread_id);
     if (!g_ov.thread) {
         CloseHandle(g_ov.ready_event);
+        g_ov.ready_event = NULL;
         DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
         return OV_ERR_INIT_FAILED;
     }
 
-    WaitForSingleObject(g_ov.ready_event, 5000);
+    DWORD wait_result = WaitForSingleObject(g_ov.ready_event, 5000);
+
+    if (wait_result != WAIT_OBJECT_0) {
+        int shutdown_status = ov_shutdown();
+
+        if (shutdown_status != OV_OK) {
+            return shutdown_status;
+        }
+
+        return OV_ERR_INIT_FAILED;
+    }
+
     CloseHandle(g_ov.ready_event);
     g_ov.ready_event = NULL;
 
-    if (!g_ov.hwnd || InterlockedCompareExchange(&g_ov.initialized, 0, 0) != 1) {
-        ov_shutdown();
+    if (!g_ov.hwnd ||
+        InterlockedCompareExchange(&g_ov.initialized, 0, 0) != 1) {
+
+        int shutdown_status = ov_shutdown();
+
+        if (shutdown_status != OV_OK) {
+            return shutdown_status;
+        }
+
         return OV_ERR_INIT_FAILED;
     }
 
     return OV_OK;
 }
 
-void ov_shutdown(void) {
+int ov_shutdown(void) {
     if (InterlockedExchange(&g_ov.shutting_down, 1) == 1 && !g_ov.thread) {
-        return;
+        return OV_OK;
     }
 
     ov_internal_unregister_all_hotkeys();
@@ -351,7 +382,12 @@ void ov_shutdown(void) {
     }
 
     if (g_ov.thread) {
-        WaitForSingleObject(g_ov.thread, 5000);
+        DWORD wait_result = WaitForSingleObject(g_ov.thread, 5000);
+
+        if (wait_result != WAIT_OBJECT_0) {
+            return OV_ERR_SHUTDOWN_FAILED;
+        }
+
         CloseHandle(g_ov.thread);
         g_ov.thread = NULL;
     }
@@ -361,8 +397,13 @@ void ov_shutdown(void) {
         g_ov.ready_event = NULL;
     }
 
-    DeleteCriticalSection(&g_ov.text_lock);
+    if (g_ov.text_lock_ready) {
+        DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
+    }
+
     memset(&g_ov, 0, sizeof(g_ov));
+    return OV_OK;
 }
 
 int ov_set_visible(int visible) {
