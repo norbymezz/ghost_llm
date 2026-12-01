@@ -50,7 +50,9 @@ typedef enum {
     OV_HOTKEY_RESIZE_INCREASE = 9,
     OV_HOTKEY_RESIZE_DECREASE = 10,
     OV_HOTKEY_OPACITY_INCREASE = 11,
-    OV_HOTKEY_OPACITY_DECREASE = 12
+    OV_HOTKEY_OPACITY_DECREASE = 12,
+    OV_HOTKEY_EXIT = 13
+
 } OvHotkeyId;
 
 /* Configuracion inicial de la ventana y geometria */

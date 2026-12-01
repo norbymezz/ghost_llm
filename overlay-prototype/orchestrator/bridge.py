@@ -37,6 +37,7 @@ class OvHotkeyId(IntEnum):
     RESIZE_DECREASE = 10
     OPACITY_INCREASE = 11
     OPACITY_DECREASE = 12
+    EXIT = 13
 
 class _OvConfigStruct(ctypes.Structure):
     _fields_ = [

@@ -23,6 +23,7 @@ from orchestrator.llm.base import ApiLlmClient
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_NOREPEAT = 0x4000
+MOD_SHIFT = 0x0004
 
 VK_F6 = 0x75
 VK_F9 = 0x78
@@ -39,6 +40,7 @@ VK_PRIOR = 0x21  # Page Up
 VK_NEXT = 0x22   # Page Down
 
 VK_F7 = 0x76
+VK_F11 = 0x7A
 
 OVERLAY_MOVE_STEP = 10
 OVERLAY_RESIZE_WIDTH_STEP = 40
@@ -81,6 +83,8 @@ class PipelineConfig:
 
     audio_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
     audio_vk: int = VK_F7
+    exit_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT
+    exit_vk: int = VK_F11
     system_context: str = (
         #"Respond to the user's input as a general-purpose assistant. "
         "You are an applicant for a data annotator position. "
@@ -377,6 +381,9 @@ class OverlayPipeline:
         elif hotkey_id == OvHotkeyId.CLEAR:
             bridge.set_text("", OvState.IDLE)
 
+        elif hotkey_id == OvHotkeyId.EXIT:
+            self.stop()
+
         elif hotkey_id == OvHotkeyId.MOVE_UP:
             y = self._overlay_y - OVERLAY_MOVE_STEP
             bridge.set_position(self._overlay_x, y)
@@ -496,12 +503,20 @@ class OverlayPipeline:
                 )
             except OverlayBridgeError as error:
                 print(f"No se pudo registrar Ctrl+Alt+F7: {error}")
+            try:
+                bridge.register_hotkey(
+                    OvHotkeyId.EXIT,
+                    self.cfg.exit_modifiers,
+                    self.cfg.exit_vk,
+                )
+            except OverlayBridgeError as error:
+                print(f"No se pudo registrar Ctrl+Alt+Shift+F11 (salida): {error}")
 
             bridge.set_visible(self._visible)
             bridge.set_text(
                 "Ctrl+Alt+F6: mostrar/ocultar | Ctrl+Alt+F7: grabar/transcribir\n"
                 "F9: capturar | F10: limpiar | Flechas: mover\n"
-                "NumPad +/-: redimensionar | PageUp/Down: opacidad",
+                "NumPad +/-: redimensionar | PageUp/Down: opacidad | Ctrl+Alt+Shift+F11: salir",
                 OvState.IDLE,
             )
 
