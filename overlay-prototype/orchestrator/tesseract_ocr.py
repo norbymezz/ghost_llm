@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
+import sys
 import time
+from pathlib import Path
 
 import pytesseract
 from PIL import Image
 
 from orchestrator.capture_types import CaptureFrame, OcrResult
-
 
 class TesseractOcrEngine:
     """Motor OCR local basado en Tesseract 5."""
@@ -17,9 +19,23 @@ class TesseractOcrEngine:
         psm: int = 6,
         timeout_s: float = 5.0,
     ) -> None:
-        pytesseract.pytesseract.tesseract_cmd = (
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        bundle_root = Path(
+            getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)
         )
+        bundled_dir = bundle_root / "Tesseract-OCR"
+
+        tesseract_dir = (
+            bundled_dir
+            if (bundled_dir / "tesseract.exe").exists()
+            else Path(r"C:\Program Files\Tesseract-OCR")
+        )
+
+        pytesseract.pytesseract.tesseract_cmd = str(
+            tesseract_dir / "tesseract.exe"
+        )
+
+        tessdata_dir = tesseract_dir / "tessdata"
+        os.environ["TESSDATA_PREFIX"] = str(tessdata_dir)
 
         self.lang = lang
         self.timeout_s = timeout_s

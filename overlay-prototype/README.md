@@ -71,9 +71,9 @@ El pipeline admite motores OCR desacoplados mediante el protocolo `FrameOcrEngin
 Se utiliza Tesseract OCR 5 mediante `pytesseract`.
 
 **Requisitos:**
-- Tesseract OCR instalado localmente.
-- Modelo de idioma `eng`.
+- Tesseract OCR 5 y el modelo de idioma `eng`.
 - Python con `pytesseract` y Pillow.
+- En la distribución empaquetada, Tesseract se incluye junto con la aplicación. Si no encuentra esa copia, el programa busca la instalación local en `C:\Program Files\Tesseract-OCR`.
 
 Instalación del wrapper Python:
 
@@ -117,7 +117,7 @@ El pipeline permite capturar audio desde el micrófono, transcribirlo mediante G
 
 El procesamiento posterior a la captura se ejecuta en un worker, evitando bloquear el manejo de eventos de la aplicación.
 
-- **Entradas de audio:** micrófono local o loopback del audio del sistema.
+- **Entradas de audio:** micrófono local o loopback del dispositivo de salida predeterminado, seleccionables desde la ventana de configuración.
 - **STT:** Google Gemini.
 - **LLM:** Google Gemini.
 - **Salida:** respuesta textual en el overlay.
@@ -168,7 +168,7 @@ Instalación:
 python -m pip install google-genai
 ```
 
-La autenticación requiere una clave de Google AI Studio almacenada en la variable de entorno `GEMINI_API_KEY`.
+La autenticación requiere una clave de Google AI Studio, ingresada por el usuario en la ventana inicial de configuración. La clave se utiliza para inicializar los clientes Gemini STT y LLM.
 
 No se debe incluir la clave en el código fuente ni en el repositorio.
 
@@ -209,7 +209,8 @@ Implementado y probado:
 - Integración experimental de Google Gemini mediante `GeminiClient`.
 - Envío de prompts desde la consola y visualización de respuestas en el overlay.
 - Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
-- Selección de la fuente de audio desde `run_pipeline.py`.
+- Selección de la fuente de audio y configuración de Gemini desde la ventana inicial.
+- Ingreso y validación de la API key de Google Gemini.
 - Transcripción de audio mediante Google Gemini STT.
 - Integración del flujo STT → LLM en `OverlayPipeline`, con ejecución en un worker y visualización de la respuesta en el overlay.
 
@@ -228,6 +229,17 @@ Desde el directorio `overlay-prototype/`, ejecutar en PowerShell:
 ```
 
 Requiere CMake y un compilador C compatible con Windows.
+
+## Empaquetado e instalación
+
+La distribución para Windows utiliza PyInstaller en modo `onedir` e Inno Setup para generar un instalador.
+
+- `GhostLLM.spec`: configura el ejecutable, incorpora la DLL nativa y empaqueta Tesseract OCR.
+- `GhostLLM.iss`: define el instalador, los accesos directos y la instalación del runtime de Microsoft Visual C++.
+- `dist/GhostLLM/`: contiene la aplicación empaquetada.
+- `installer/GhostLLM-Setup.exe`: instalador generado.
+
+Para generar el instalador se requiere PyInstaller, Inno Setup 7 y el runtime redistribuible de Visual C++ disponible en el entorno de compilación.
 
 ## Ejecución
 

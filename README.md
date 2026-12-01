@@ -8,6 +8,16 @@ El proyecto incorpora una integración funcional experimental con Google Gemini.
 
 ---
 
+## Descarga
+
+[**Descargar GhostLLM 1.0.0 para Windows**](https://drive.google.com/file/d/1GEoWAcl9BKLJ5yDMTHz5qCcf-W-awR-_/view?usp=drive_link)
+
+**Verificación de integridad (SHA-256):**
+
+```text
+99C61281E75CE4E89502409F1C0F645B0444167D8E83025592AD6E5D54D68D53
+```
+
 ## Arquitectura general
 
 La solución separa la interacción directa con el sistema operativo de la lógica de orquestación y procesamiento:
@@ -54,7 +64,9 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Actualización del texto y estado del overlay.
 - Cierre controlado del pipeline y espera del worker.
 - Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
-- Selección de la fuente de audio desde `run_pipeline.py`.
+- Selección de la fuente de audio y configuración de Gemini desde la ventana inicial.
+- Ingreso y validación de la API key de Google Gemini desde la ventana de configuración.
+- Integración de Tesseract OCR, con detección automática de la versión incluida en la distribución y alternativa de instalación local.
 - Transcripción de audio con Google Gemini STT.
 - Integración del flujo STT → LLM en `OverlayPipeline`.
 - Envío de la transcripción a Gemini LLM con contexto de sistema.
@@ -72,3 +84,14 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Incorporación de captura de pantalla y diagnósticos PNG.
 - Commit de referencia: `f8c482f` — `Add screen capture pipeline and PNG diagnostics`.
 - Integración funcional del pipeline de audio: captura desde micrófono o loopback del sistema, transcripción con Gemini STT, procesamiento con Gemini LLM y respuesta en el overlay.
+
+## Compilación y distribución
+
+La aplicación se distribuye como ejecutable de Windows mediante PyInstaller (`onedir`) y un instalador generado con Inno Setup.
+
+- `GhostLLM.spec`: define el empaquetado de Python, la DLL nativa y los archivos de Tesseract OCR.
+- `GhostLLM.iss`: define el instalador, los accesos directos y la instalación del runtime de Microsoft Visual C++.
+- `dist/GhostLLM/`: contiene los archivos de la aplicación empaquetada.
+- `installer/GhostLLM-Setup.exe`: instalador generado.
+
+La compilación requiere Python con las dependencias del proyecto, CMake y MSVC para la DLL nativa, Tesseract OCR instalado localmente y Inno Setup 7 para generar el instalador.

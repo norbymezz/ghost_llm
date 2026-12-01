@@ -46,10 +46,9 @@ def main() -> None:
         psm=6,
         timeout_s=5.0,
     )
-    AUDIO_SOURCE = "system"  # "microphone" o "system"
-    audio_capture = SystemAudioCapture() if AUDIO_SOURCE == "system" else MicrophoneCapture()
-    stt_client = GeminiSpeechToTextClient()
-    llm_client = GeminiClient()
+    audio_capture = SystemAudioCapture() if options.audio_source == "system" else MicrophoneCapture()
+    stt_client = GeminiSpeechToTextClient(api_key=options.api_key)
+    llm_client = GeminiClient(api_key=options.api_key)
     pipeline = OverlayPipeline(
         overlay_cfg=overlay_cfg,
         pipeline_cfg=pipeline_cfg,
