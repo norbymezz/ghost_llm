@@ -8,19 +8,49 @@ from typing import Callable
 
 from orchestrator.bridge import (
     OverlayBridge,
+    OverlayBridgeError,
     OverlayConfig,
     OvHotkeyId,
     OvState,
 )
 
+from orchestrator.audio.base import AudioCapture
+from orchestrator.stt.base import SpeechToTextClient
+from orchestrator.capture_types import CaptureFrame, FrameOcrEngine, OcrResult
+from orchestrator.llm.base import ApiLlmClient
+
 # Modificadores y teclas virtuales Win32
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_NOREPEAT = 0x4000
+MOD_SHIFT = 0x0004
 
 VK_F6 = 0x75
 VK_F9 = 0x78
 VK_F10 = 0x79
+VK_UP = 0x26
+VK_DOWN = 0x28
+VK_LEFT = 0x25
+VK_RIGHT = 0x27
+
+VK_ADD = 0x6B
+VK_SUBTRACT = 0x6D
+
+VK_PRIOR = 0x21  # Page Up
+VK_NEXT = 0x22   # Page Down
+
+VK_F7 = 0x76
+VK_F11 = 0x7A
+
+OVERLAY_MOVE_STEP = 10
+OVERLAY_RESIZE_WIDTH_STEP = 40
+OVERLAY_RESIZE_HEIGHT_STEP = 25
+
+OVERLAY_MIN_WIDTH = 160
+OVERLAY_MIN_HEIGHT = 80
+
+OVERLAY_OPACITY_STEP = 26  # aproximadamente 10 %
+OVERLAY_MIN_ALPHA = 26  # aproximadamente 10 % de opacidad
 
 CaptureHandler = Callable[[int, int, int, int, bytearray, int], None]
 
@@ -37,6 +67,32 @@ class PipelineConfig:
     capture_vk: int = VK_F9
     clear_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
     clear_vk: int = VK_F10
+    move_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+    move_up_vk: int = VK_UP
+    move_down_vk: int = VK_DOWN
+    move_left_vk: int = VK_LEFT
+    move_right_vk: int = VK_RIGHT
+
+    resize_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+    resize_increase_vk: int = VK_ADD
+    resize_decrease_vk: int = VK_SUBTRACT
+
+    opacity_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+    opacity_increase_vk: int = VK_PRIOR
+    opacity_decrease_vk: int = VK_NEXT
+
+    audio_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+    audio_vk: int = VK_F7
+    exit_modifiers: int = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT
+    exit_vk: int = VK_F11
+    system_context: str = (
+        #"Respond to the user's input as a general-purpose assistant. "
+        "You are an applicant for a data annotator position. "
+        "Always reply in the same language as the user's input. "
+        "Keep responses concise and focused using STAR method."
+        "Use no more than 150 words. "
+    )
+
     poll_timeout_s: float = 0.05
 
 
@@ -46,6 +102,10 @@ class OverlayPipeline:
         overlay_cfg: OverlayConfig | None = None,
         pipeline_cfg: PipelineConfig | None = None,
         on_capture: CaptureHandler | None = None,
+        ocr_engine: FrameOcrEngine | None = None,
+        audio_capture: AudioCapture | None = None,
+        stt_client: SpeechToTextClient | None = None,
+        llm_client: ApiLlmClient | None = None,
     ) -> None:
         self.overlay_cfg = overlay_cfg or OverlayConfig(
             x=80,
@@ -58,13 +118,25 @@ class OverlayPipeline:
         )
         self.cfg = pipeline_cfg or PipelineConfig()
         self.on_capture = on_capture
+        self.ocr_engine = ocr_engine
+        self.audio_capture = audio_capture
+        self.stt_client = stt_client
+        self.llm_client = llm_client
 
         self._events: queue.Queue[int] = queue.Queue()
         self._stop_event = threading.Event()
         self._visible = True
+        self._overlay_x = self.overlay_cfg.x
+        self._overlay_y = self.overlay_cfg.y
+        self._overlay_width = self.overlay_cfg.width
+        self._overlay_height = self.overlay_cfg.height
+        self._overlay_alpha = 255
         self._busy = False
         self._busy_lock = threading.Lock()
         self._worker: threading.Thread | None = None
+        self._audio_recording = False
+        self._audio_lock = threading.Lock()
+        self._audio_worker: threading.Thread | None = None
 
         required_bytes = self.cfg.capture_width * self.cfg.capture_height * 4
         self._capture_buf = bytearray(required_bytes)
@@ -78,6 +150,11 @@ class OverlayPipeline:
 
     def _wait_for_worker(self) -> None:
         worker = self._worker
+        if worker is not None and worker.is_alive():
+            worker.join()
+
+    def _wait_for_audio_worker(self) -> None:
+        worker = self._audio_worker
         if worker is not None and worker.is_alive():
             worker.join()
 
@@ -109,7 +186,24 @@ class OverlayPipeline:
                 h,
                 self._capture_buf,
             )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            capture_ts = time.perf_counter()
+            elapsed_ms = (capture_ts - t0) * 1000.0
+
+            if self._stop_event.is_set():
+                return
+
+            frame: CaptureFrame | None = None
+
+            if self.ocr_engine is not None:
+                frame = CaptureFrame(
+                    x=self.cfg.capture_x,
+                    y=self.cfg.capture_y,
+                    width=w,
+                    height=h,
+                    buffer=bytes(memoryview(self._capture_buf)[:written]),
+                    written=written,
+                    timestamp=capture_ts,
+                )
 
             if self._stop_event.is_set():
                 return
@@ -124,11 +218,36 @@ class OverlayPipeline:
                     written,
                 )
 
-            if not self._stop_event.is_set():
-                bridge.set_text(
-                    f"Captura lista: {written} bytes en {elapsed_ms:.1f} ms.",
-                    OvState.IDLE,
-                )
+            if self._stop_event.is_set():
+                return
+
+            if self.ocr_engine is not None:
+                assert frame is not None
+                ocr_result: OcrResult = self.ocr_engine.recognize(frame)
+
+                if self._stop_event.is_set():
+                    return
+
+                if ocr_result.error:
+                    bridge.set_text(
+                        f"OCR error: {ocr_result.error}",
+                        OvState.IDLE,
+                    )
+                elif not ocr_result.text.strip():
+                    bridge.set_text(
+                        "OCR: sin texto detectado.",
+                        OvState.IDLE,
+                    )
+                else:
+                    bridge.set_text(ocr_result.text, OvState.IDLE)
+
+                return
+
+            bridge.set_text(
+                f"Captura lista: {written} bytes en {elapsed_ms:.1f} ms.",
+                OvState.IDLE,
+            )
+
         except Exception as exc:
             if not self._stop_event.is_set():
                 try:
@@ -138,6 +257,43 @@ class OverlayPipeline:
         finally:
             with self._busy_lock:
                 self._busy = False
+
+    def _run_audio_job(self, bridge: OverlayBridge) -> None:
+        try:
+            assert self.audio_capture is not None
+            assert self.stt_client is not None
+            assert self.llm_client is not None
+
+            audio_bytes = self.audio_capture.stop()
+            transcription = self.stt_client.transcribe(
+                audio_bytes,
+                language="auto",
+            )
+
+            if transcription.strip():
+                response = self.llm_client.generate(
+                    transcription,
+                    system_context=self.cfg.system_context,
+                )
+                text = response.strip() or "El modelo no devolvió texto."
+            else:
+                text = "No se detectó texto."
+
+            if not self._stop_event.is_set():
+                bridge.set_text(text, OvState.IDLE)
+
+        except Exception as exc:
+            if not self._stop_event.is_set():
+                try:
+                    bridge.set_text(
+                        f"Error de audio/LLM: {exc}",
+                        OvState.IDLE,
+                    )
+                except Exception:
+                    pass
+        finally:
+            with self._audio_lock:
+                self._audio_worker = None
 
     def _handle_hotkey(self, bridge: OverlayBridge, hotkey_id: int) -> None:
         if self._stop_event.is_set():
@@ -166,14 +322,122 @@ class OverlayPipeline:
                     self._worker = None
                 raise
 
+        elif hotkey_id == OvHotkeyId.TOGGLE_AUDIO:
+            if self.audio_capture is None or self.stt_client is None:
+                bridge.set_text(
+                    "Audio no configurado.",
+                    OvState.IDLE,
+                )
+                return
+
+            with self._audio_lock:
+                if self._audio_recording:
+                    self._audio_recording = False
+
+                    worker = threading.Thread(
+                        target=self._run_audio_job,
+                        args=(bridge,),
+                        daemon=True,
+                    )
+                    self._audio_worker = worker
+
+                    try:
+                        worker.start()
+                    except RuntimeError as exc:
+                        self._audio_worker = None
+                        try:
+                            self.audio_capture.stop()
+                        except Exception:
+                            pass
+                        bridge.set_text(
+                            f"No se pudo iniciar la transcripción: {exc}",
+                            OvState.IDLE,
+                        )
+
+                else:
+                    if (
+                        self._audio_worker is not None
+                        and self._audio_worker.is_alive()
+                    ):
+                        bridge.set_text(
+                            "Esperando la transcripción anterior...",
+                            OvState.STREAMING,
+                        )
+                        return
+
+                    try:
+                        self.audio_capture.start()
+                        self._audio_recording = True
+                        bridge.set_text(
+                            "Grabando audio... Ctrl+Alt+F7 para finalizar.",
+                            OvState.STREAMING,
+                        )
+                    except Exception as exc:
+                        bridge.set_text(
+                            f"No se pudo iniciar la grabación: {exc}",
+                            OvState.IDLE,
+                        )
+
         elif hotkey_id == OvHotkeyId.CLEAR:
             bridge.set_text("", OvState.IDLE)
+
+        elif hotkey_id == OvHotkeyId.EXIT:
+            self.stop()
+
+        elif hotkey_id == OvHotkeyId.MOVE_UP:
+            y = self._overlay_y - OVERLAY_MOVE_STEP
+            bridge.set_position(self._overlay_x, y)
+            self._overlay_y = y
+
+        elif hotkey_id == OvHotkeyId.MOVE_DOWN:
+            y = self._overlay_y + OVERLAY_MOVE_STEP
+            bridge.set_position(self._overlay_x, y)
+            self._overlay_y = y
+
+        elif hotkey_id == OvHotkeyId.MOVE_LEFT:
+            x = self._overlay_x - OVERLAY_MOVE_STEP
+            bridge.set_position(x, self._overlay_y)
+            self._overlay_x = x
+
+        elif hotkey_id == OvHotkeyId.MOVE_RIGHT:
+            x = self._overlay_x + OVERLAY_MOVE_STEP
+            bridge.set_position(x, self._overlay_y)
+            self._overlay_x = x
+        
+        elif hotkey_id == OvHotkeyId.RESIZE_INCREASE:
+            width = self._overlay_width + OVERLAY_RESIZE_WIDTH_STEP
+            height = self._overlay_height + OVERLAY_RESIZE_HEIGHT_STEP
+            bridge.set_size(width, height)
+            self._overlay_width = width
+            self._overlay_height = height
+
+        elif hotkey_id == OvHotkeyId.RESIZE_DECREASE:
+            width = max(
+                OVERLAY_MIN_WIDTH,
+                self._overlay_width - OVERLAY_RESIZE_WIDTH_STEP,
+            )
+            height = max(
+                OVERLAY_MIN_HEIGHT,
+                self._overlay_height - OVERLAY_RESIZE_HEIGHT_STEP,
+            )
+            bridge.set_size(width, height)
+            self._overlay_width = width
+            self._overlay_height = height
+
+        elif hotkey_id == OvHotkeyId.OPACITY_INCREASE:
+            alpha = min(255, self._overlay_alpha + OVERLAY_OPACITY_STEP)
+            bridge.set_opacity(alpha)
+            self._overlay_alpha = alpha
+
+        elif hotkey_id == OvHotkeyId.OPACITY_DECREASE:
+            alpha = max(OVERLAY_MIN_ALPHA, self._overlay_alpha - OVERLAY_OPACITY_STEP)
+            bridge.set_opacity(alpha)
+            self._overlay_alpha = alpha
 
     def run(self) -> None:
         self._stop_event.clear()
 
-        with OverlayBridge() as bridge:
-            bridge.init(self.overlay_cfg)
+        with OverlayBridge(config=self.overlay_cfg) as bridge:
             bridge.register_hotkey_callback(self._enqueue_hotkey)
 
             bridge.register_hotkey(
@@ -191,10 +455,68 @@ class OverlayPipeline:
                 self.cfg.clear_modifiers,
                 self.cfg.clear_vk,
             )
+            bridge.register_hotkey(
+                OvHotkeyId.MOVE_UP,
+                self.cfg.move_modifiers,
+                self.cfg.move_up_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.MOVE_DOWN,
+                self.cfg.move_modifiers,
+                self.cfg.move_down_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.MOVE_LEFT,
+                self.cfg.move_modifiers,
+                self.cfg.move_left_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.MOVE_RIGHT,
+                self.cfg.move_modifiers,
+                self.cfg.move_right_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.RESIZE_INCREASE,
+                self.cfg.resize_modifiers,
+                self.cfg.resize_increase_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.RESIZE_DECREASE,
+                self.cfg.resize_modifiers,
+                self.cfg.resize_decrease_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.OPACITY_INCREASE,
+                self.cfg.opacity_modifiers,
+                self.cfg.opacity_increase_vk,
+            )
+            bridge.register_hotkey(
+                OvHotkeyId.OPACITY_DECREASE,
+                self.cfg.opacity_modifiers,
+                self.cfg.opacity_decrease_vk,
+            )
+            try:
+                bridge.register_hotkey(
+                    OvHotkeyId.TOGGLE_AUDIO,
+                    self.cfg.audio_modifiers,
+                    self.cfg.audio_vk,
+                )
+            except OverlayBridgeError as error:
+                print(f"No se pudo registrar Ctrl+Alt+F7: {error}")
+            try:
+                bridge.register_hotkey(
+                    OvHotkeyId.EXIT,
+                    self.cfg.exit_modifiers,
+                    self.cfg.exit_vk,
+                )
+            except OverlayBridgeError as error:
+                print(f"No se pudo registrar Ctrl+Alt+Shift+F11 (salida): {error}")
 
             bridge.set_visible(self._visible)
             bridge.set_text(
-                "Pipeline listo. F6: ocultar/mostrar | F9: capturar | F10: limpiar",
+                "Ctrl+Alt+F6: mostrar/ocultar | Ctrl+Alt+F7: grabar/transcribir\n"
+                "F9: capturar | F10: limpiar | Flechas: mover\n"
+                "NumPad +/-: redimensionar | PageUp/Down: opacidad | Ctrl+Alt+Shift+F11: salir",
                 OvState.IDLE,
             )
 
@@ -209,4 +531,16 @@ class OverlayPipeline:
                 self._stop_event.set()
             finally:
                 self._stop_event.set()
+
+                with self._audio_lock:
+                    was_recording = self._audio_recording
+                    self._audio_recording = False
+
+                if was_recording and self.audio_capture is not None:
+                    try:
+                        self.audio_capture.stop()
+                    except Exception as exc:
+                        print(f"Error al detener el audio durante el cierre: {exc}")
+
                 self._wait_for_worker()
+                self._wait_for_audio_worker()

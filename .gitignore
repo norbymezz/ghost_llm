@@ -10,3 +10,14 @@ overlay-prototype/native/build/
 
 # Diagnostic captures
 debug_captures/
+
+# Python virtual environment
+.venv/
+
+# Packaging artifacts
+/build/
+/dist/
+/installer/
+
+# Audio test recordings
+/mic*_test.wav

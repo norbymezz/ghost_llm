@@ -11,19 +11,214 @@ Prototipo experimental para Windows que combina un módulo nativo en C (Win32) c
 
 El contrato C se mantiene independiente de Python. El wrapper `ctypes` utiliza UTF-8 para el intercambio de texto.
 
+### Interacción con el overlay
+
+La ventana overlay admite controles independientes de la captura:
+
+- Movimiento horizontal y vertical.
+- Redimensionamiento proporcional.
+- Control de opacidad.
+- Mostrar y ocultar la ventana.
+- Limpieza del texto mostrado.
+
+La geometría de la ventana y la región de captura se mantienen actualmente independientes.
+
+#### Atajos globales
+
+Todos los controles utilizan `Ctrl+Alt` como modificadores:
+
+| Acción | Teclas |
+|---|---|
+| Mostrar / ocultar | F6 |
+| Capturar región | F9 |
+| Limpiar texto | F10 |
+| Mover | Flechas |
+| Aumentar tamaño | Numpad `+` |
+| Reducir tamaño | Numpad `-` |
+| Aumentar opacidad | Page Up |
+| Reducir opacidad | Page Down |
+
+Los códigos de tecla virtual de Win32 se configuran desde `PipelineConfig`. En notebooks, las teclas del teclado numérico pueden requerir el uso de `Fn`.
+
+#### API nativa
+
+La DLL expone las siguientes funciones para controlar la geometría y la transparencia:
+
+- `ov_set_position(int x, int y)`: establece la posición de la ventana.
+- `ov_set_size(int width, int height)`: establece sus dimensiones.
+- `ov_set_opacity(int alpha)`: establece su opacidad, con valores entre 0 (transparente) y 255 (opaco).
+
+Estas funciones están disponibles desde Python mediante los métodos correspondientes de `OverlayBridge`:
+
+- `set_position(x, y)`
+- `set_size(width, height)`
+- `set_opacity(alpha)`
+
+El redimensionamiento solicita la invalidación y actualización de la superficie de la ventana para evitar restos visuales de dimensiones anteriores.
+
+## OCR
+
+El pipeline admite motores OCR desacoplados mediante el protocolo `FrameOcrEngine`.
+
+### Contrato de datos
+
+- `CaptureFrame`: contiene coordenadas, dimensiones, buffer BGRA inmutable, cantidad de bytes escritos y timestamp de captura.
+- `FrameOcrEngine`: define el método `recognize(frame)`.
+- `OcrResult`: devuelve el texto reconocido, tiempo de procesamiento y posible error.
+
+### Motor implementado: Tesseract
+
+Se utiliza Tesseract OCR 5 mediante `pytesseract`.
+
+**Requisitos:**
+- Tesseract OCR 5 y el modelo de idioma `eng`.
+- Python con `pytesseract` y Pillow.
+- En la distribución empaquetada, Tesseract se incluye junto con la aplicación. Si no encuentra esa copia, el programa busca la instalación local en `C:\Program Files\Tesseract-OCR`.
+
+Instalación del wrapper Python:
+
+```powershell
+python -m pip install pytesseract
+```
+
+Ejecutable configurado actualmente:
+
+`C:\Program Files\Tesseract-OCR\tesseract.exe`
+
+**Configuración inicial:**
+- Motor LSTM (`--oem 1`).
+- Segmentación de página PSM 6.
+- Preservación de espacios entre palabras.
+- Diccionarios léxicos desactivados.
+- Timeout de reconocimiento: 5 segundos.
+
+El tiempo informado incluye conversión de imagen y reconocimiento.
+
+### Motor de prueba
+
+`StubOcrEngine` permite simular latencia, errores periódicos y resultados vacíos sin depender de Tesseract.
+
+### Limitaciones conocidas
+
+El OCR reconoce texto, pero no garantiza reconstruir fielmente:
+- Sangrías y espacios consecutivos.
+- Posiciones originales de los caracteres.
+- Estructura exacta del código fuente.
+
+La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
+
+## Integración LLM: Google Gemini
+
+Se implementó una primera integración experimental que permite ingresar prompts desde la consola, enviarlos a Google Gemini y visualizar las respuestas en la ventana overlay.
+
+## Pipeline de audio: STT + LLM
+
+El pipeline permite capturar audio desde el micrófono, transcribirlo mediante Google Gemini STT y enviar el texto resultante a Gemini LLM junto con un contexto de sistema. La respuesta se muestra en el overlay.
+
+El procesamiento posterior a la captura se ejecuta en un worker, evitando bloquear el manejo de eventos de la aplicación.
+
+- **Entradas de audio:** micrófono local o loopback del dispositivo de salida predeterminado, seleccionables desde la ventana de configuración.
+- **STT:** Google Gemini.
+- **LLM:** Google Gemini.
+- **Salida:** respuesta textual en el overlay.
+- **Atajo:** `Ctrl+Alt+F7` para iniciar y detener la captura.
+
+La captura de audio del sistema se implementa mediante loopback del dispositivo de salida predeterminado, sin depender de la aplicación que reproduce el audio.
+
+### Arquitectura actual
+
+```text
+[Console Input]
+      │
+      ▼
+[GeminiClient]
+      │
+      ▼
+[Google Gemini API]
+      │
+      ▼
+[OverlayBridge]
+      │
+      ▼
+[Win32 Overlay]
+```
+
+La interacción permite realizar consultas sucesivas sin reiniciar el programa. Los errores de consulta se muestran en la consola y en el overlay.
+
+### Modelo configurado
+
+Modelo utilizado y probado:
+
+- `gemini-3.5-flash-lite`
+
+Otros modelos ensayados:
+
+- `gemini-3.8-flash`: respondió `503 UNAVAILABLE` por alta demanda.
+- `gemini-flash-latest`: respondió `503 UNAVAILABLE` por alta demanda.
+
+Estos errores corresponden a disponibilidad del servicio, no a fallos de la integración local. El modelo activo puede cambiarse al inicializar `GeminiClient`.
+
+### Dependencias y configuración
+
+La integración utiliza el SDK oficial `google-genai`.
+
+Instalación:
+
+```powershell
+python -m pip install google-genai
+```
+
+La autenticación requiere una clave de Google AI Studio, ingresada por el usuario en la ventana inicial de configuración. La clave se utiliza para inicializar los clientes Gemini STT y LLM.
+
+No se debe incluir la clave en el código fuente ni en el repositorio.
+
+### Ejecución de la prueba interactiva
+
+Desde la raíz del repositorio:
+
+```powershell
+python .\overlay-prototype\tests\test_gemini_overlay.py
+```
+
+El programa solicita prompts en la consola y muestra las respuestas completas en el overlay. Permite realizar consultas sucesivas sin reiniciar la aplicación. La respuesta se recibe completa antes de actualizar el overlay. El estado `STREAMING` se utiliza actualmente como etiqueta visual y no implica transmisión incremental de tokens.
+
+Para finalizar, ingresar `/salir` en la consola.
+
 ## Estado actual
 
 Implementado y probado:
 
 - Creación y control de la ventana overlay.
 - Exclusión de la ventana overlay de las capturas compatibles con `WDA_EXCLUDEFROMCAPTURE`.
-- Atajos globales para mostrar/ocultar, capturar y limpiar.
+- Atajos globales para mostrar/ocultar, capturar, limpiar, mover, redimensionar y ajustar la opacidad.
+- API nativa para modificar posición, dimensiones y opacidad de la ventana.
+- Integración de las funciones de control mediante `ctypes` en `OverlayBridge`.
+- Movimiento del overlay mediante las flechas del teclado.
+- Redimensionamiento mediante las teclas de suma y resta del teclado numérico.
+- Control de opacidad mediante Page Up y Page Down.
+- Límites mínimos de dimensiones y opacidad para evitar que la ventana desaparezca.
+- Repintado de la superficie de la ventana después del redimensionamiento.
 - Captura de regiones de pantalla mediante Win32 GDI.
 - Transferencia de imágenes BGRA desde C hacia Python.
 - Conversión BGRA/RGBA y exportación de diagnóstico a PNG.
 - Orquestación de la captura mediante un worker y actualización del estado del overlay.
+- Contrato de datos para el intercambio entre captura y OCR.
+- Integración de Tesseract OCR 5 mediante Python.
+- Motor OCR configurable y stub para pruebas.
+- Visualización de resultados OCR en el overlay.
+- Integración experimental de Google Gemini mediante `GeminiClient`.
+- Envío de prompts desde la consola y visualización de respuestas en el overlay.
+- Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
+- Selección de la fuente de audio y configuración de Gemini desde la ventana inicial.
+- Ingreso y validación de la API key de Google Gemini.
+- Transcripción de audio mediante Google Gemini STT.
+- Integración del flujo STT → LLM en `OverlayPipeline`, con ejecución en un worker y visualización de la respuesta en el overlay.
 
-La captura y el guardado PNG están verificados. El procesamiento semántico de las imágenes todavía no está implementado.
+La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
+
+La geometría del overlay todavía no controla automáticamente la geometría de captura: ambas se configuran de manera independiente.
+
+La fidelidad del reconocimiento sobre código fuente todavía requiere evaluación.
 
 ## Construcción
 
@@ -35,11 +230,22 @@ Desde el directorio `overlay-prototype/`, ejecutar en PowerShell:
 
 Requiere CMake y un compilador C compatible con Windows.
 
+## Empaquetado e instalación
+
+La distribución para Windows utiliza PyInstaller en modo `onedir` e Inno Setup para generar un instalador.
+
+- `GhostLLM.spec`: configura el ejecutable, incorpora la DLL nativa y empaqueta Tesseract OCR.
+- `GhostLLM.iss`: define el instalador, los accesos directos y la instalación del runtime de Microsoft Visual C++.
+- `dist/GhostLLM/`: contiene la aplicación empaquetada.
+- `installer/GhostLLM-Setup.exe`: instalador generado.
+
+Para generar el instalador se requiere PyInstaller, Inno Setup 7 y el runtime redistribuible de Visual C++ disponible en el entorno de compilación.
+
 ## Ejecución
 
 Desde la raíz del repositorio:
 
-```
+```powershell
 python .\overlay-prototype\orchestrator\run_pipeline.py
 ```
 
@@ -47,8 +253,14 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 
 ## Pendiente
 
-- Definir el contrato de datos entre captura y procesamiento.
-- Incorporar procesamiento real de imágenes.
-- Definir cómo entregar los resultados al overlay.
-- Integrar STT y LLM cuando corresponda.
-- Revisar rendimiento y comportamiento bajo carga.
+### Interfaz del overlay y captura
+- Sincronizar opcionalmente la geometría del overlay con la región de captura.
+- Permitir ajustar la región de captura de manera independiente cuando sea necesario.
+- Revisar el escalado DPI de Windows.
+
+### OCR
+- Evaluar fidelidad sobre código fuente.
+- Mejorar la reconstrucción de espacios, sangrías y saltos de línea.
+- Medir latencia y rendimiento bajo carga.
+
+### Evolución

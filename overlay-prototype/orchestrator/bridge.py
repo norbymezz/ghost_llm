@@ -14,7 +14,7 @@ class OvStatus(IntEnum):
     ERR_NOT_INITIALIZED = -3
     ERR_BUFFER_TOO_SMALL = -4
     ERR_CAPTURE_FAILED = -5
-
+    ERR_SHUTDOWN_FAILED = -6
 
 class OvState(IntEnum):
     IDLE = 0
@@ -29,7 +29,15 @@ class OvHotkeyId(IntEnum):
     CAPTURE_REGION = 2
     TOGGLE_AUDIO = 3
     CLEAR = 4
-
+    MOVE_UP = 5
+    MOVE_DOWN = 6
+    MOVE_LEFT = 7
+    MOVE_RIGHT = 8
+    RESIZE_INCREASE = 9
+    RESIZE_DECREASE = 10
+    OPACITY_INCREASE = 11
+    OPACITY_DECREASE = 12
+    EXIT = 13
 
 class _OvConfigStruct(ctypes.Structure):
     _fields_ = [
@@ -88,7 +96,11 @@ def default_dll_path() -> Path:
 
 
 class OverlayBridge:
-    def __init__(self, dll_path: Optional[Path | str] = None) -> None:
+    def __init__(
+            self,
+            dll_path: Optional[Path | str] = None,
+            config: Optional[OverlayConfig] = None,
+        ) -> None:
         resolved = Path(dll_path) if dll_path else default_dll_path()
         if not resolved.exists():
             raise FileNotFoundError(f"No se encontró overlay.dll en: {resolved}")
@@ -97,6 +109,7 @@ class OverlayBridge:
         self._configure_signatures()
 
         self._initialized = False
+        self._config = config
         self._user_callback: Optional[Callable[[int], None]] = None
         # Mantener referencia viva para evitar que ctypes/GC recolecte el callback nativo
         self._native_callback_ref: Optional[_HOTKEY_CALLBACK_TYPE] = None
@@ -106,10 +119,19 @@ class OverlayBridge:
         self._lib.ov_init.restype = ctypes.c_int
 
         self._lib.ov_shutdown.argtypes = []
-        self._lib.ov_shutdown.restype = None
+        self._lib.ov_shutdown.restype = ctypes.c_int
 
         self._lib.ov_set_visible.argtypes = [ctypes.c_int]
         self._lib.ov_set_visible.restype = ctypes.c_int
+
+        self._lib.ov_set_position.argtypes = [ctypes.c_int, ctypes.c_int]
+        self._lib.ov_set_position.restype = ctypes.c_int
+
+        self._lib.ov_set_size.argtypes = [ctypes.c_int, ctypes.c_int]
+        self._lib.ov_set_size.restype = ctypes.c_int
+
+        self._lib.ov_set_opacity.argtypes = [ctypes.c_int]
+        self._lib.ov_set_opacity.restype = ctypes.c_int
 
         self._lib.ov_set_text.argtypes = [ctypes.c_char_p, ctypes.c_int]
         self._lib.ov_set_text.restype = ctypes.c_int
@@ -149,18 +171,28 @@ class OverlayBridge:
         self._check(status, "ov_init")
         self._initialized = True
 
-    def shutdown(self) -> None:
-        if not self._initialized:
-            return
-        try:
-            self._lib.ov_shutdown()
-        finally:
-            self._initialized = False
-            self._native_callback_ref = None
+    def shutdown(self):
+        status = self._lib.ov_shutdown()
+        self._check(status, "ov_shutdown")
+
+        self._initialized = False
+        self._native_callback_ref = None
 
     def set_visible(self, visible: bool) -> None:
         status = self._lib.ov_set_visible(1 if visible else 0)
         self._check(status, "ov_set_visible")
+    
+    def set_position(self, x: int, y: int) -> None:
+        status = self._lib.ov_set_position(x, y)
+        self._check(status, "ov_set_position")
+
+    def set_size(self, width: int, height: int) -> None:
+        status = self._lib.ov_set_size(width, height)
+        self._check(status, "ov_set_size")
+
+    def set_opacity(self, alpha: int) -> None:
+        status = self._lib.ov_set_opacity(alpha)
+        self._check(status, "ov_set_opacity")
 
     def set_text(self, text: str, state: OvState | int = OvState.IDLE) -> None:
         encoded = text.encode("utf-8", errors="replace")
@@ -213,7 +245,15 @@ class OverlayBridge:
         return int(written.value)
 
     def __enter__(self) -> OverlayBridge:
-        self.init()
+        try:
+            self.init(self._config)
+        except Exception:
+            try:
+                self.shutdown()
+            except Exception:
+                pass
+            raise
+
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:

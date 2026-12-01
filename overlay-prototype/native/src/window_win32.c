@@ -15,6 +15,9 @@
 #define WM_OV_SET_VISIBLE (WM_APP + 1)
 #define WM_OV_REDRAW_TEXT (WM_APP + 2)
 #define WM_OV_SHUTDOWN    (WM_APP + 3)
+#define WM_OV_SET_POSITION (WM_APP + 4)
+#define WM_OV_SET_SIZE     (WM_APP + 5)
+#define WM_OV_SET_OPACITY  (WM_APP + 6)
 
 #define MAX_TEXT_BYTES (64 * 1024)
 
@@ -27,6 +30,7 @@ typedef struct {
     volatile LONG shutting_down;
 
     CRITICAL_SECTION text_lock;
+    int text_lock_ready;
     char text_utf8[MAX_TEXT_BYTES];
     int state_code;
 
@@ -137,6 +141,46 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             return 0;
         }
 
+        case WM_OV_SET_POSITION: {
+            const int* position = (const int*)lparam;
+            if (!position) return 0;
+
+            return SetWindowPos(
+                hwnd, NULL,
+                position[0], position[1],
+                0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            );
+        }
+
+        case WM_OV_SET_SIZE: {
+            const int* size = (const int*)lparam;
+            if (!size || size[0] <= 0 || size[1] <= 0) return 0;
+
+            if (!SetWindowPos(
+                hwnd, NULL,
+                0, 0,
+                size[0], size[1],
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+            )) {
+                return 0;
+            }
+
+            InvalidateRect(hwnd, NULL, TRUE);
+            UpdateWindow(hwnd);
+
+            return 1;
+        }
+
+        case WM_OV_SET_OPACITY: {
+            LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
+
+            return SetLayeredWindowAttributes(
+                hwnd, 0, (BYTE)wparam, LWA_ALPHA
+            );
+        }
+
         case WM_OV_SET_VISIBLE: {
             int show = (int)wparam;
             ShowWindow(hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
@@ -244,6 +288,12 @@ static DWORD WINAPI overlay_thread_main(LPVOID param) {
     g_ov.hwnd = hwnd;
     InterlockedExchange(&g_ov.initialized, 1);
     SetEvent(g_ov.ready_event);
+    if (InterlockedCompareExchange(&g_ov.shutting_down, 0, 0) == 1) {
+        DestroyWindow(hwnd);
+        g_ov.hwnd = NULL;
+        InterlockedExchange(&g_ov.initialized, 0);
+        return 0;
+    }
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -263,42 +313,66 @@ int ov_init(const OvConfig* cfg) {
     if (InterlockedCompareExchange(&g_ov.initialized, 0, 0) == 1) {
         return OV_OK;
     }
-
+    if (g_ov.thread || g_ov.ready_event || g_ov.text_lock_ready) {
+        return OV_ERR_SHUTDOWN_FAILED;
+    }
     memset(&g_ov, 0, sizeof(g_ov));
     g_ov.cfg = *cfg;
     g_ov.state_code = OV_STATE_IDLE;
     snprintf(g_ov.text_utf8, sizeof(g_ov.text_utf8), "Ventana lista. Esperando eventos...");
 
     InitializeCriticalSection(&g_ov.text_lock);
+    g_ov.text_lock_ready = 1;
 
     g_ov.ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!g_ov.ready_event) {
         DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
         return OV_ERR_INIT_FAILED;
     }
 
     g_ov.thread = CreateThread(NULL, 0, overlay_thread_main, NULL, 0, &g_ov.thread_id);
     if (!g_ov.thread) {
         CloseHandle(g_ov.ready_event);
+        g_ov.ready_event = NULL;
         DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
         return OV_ERR_INIT_FAILED;
     }
 
-    WaitForSingleObject(g_ov.ready_event, 5000);
+    DWORD wait_result = WaitForSingleObject(g_ov.ready_event, 5000);
+
+    if (wait_result != WAIT_OBJECT_0) {
+        int shutdown_status = ov_shutdown();
+
+        if (shutdown_status != OV_OK) {
+            return shutdown_status;
+        }
+
+        return OV_ERR_INIT_FAILED;
+    }
+
     CloseHandle(g_ov.ready_event);
     g_ov.ready_event = NULL;
 
-    if (!g_ov.hwnd || InterlockedCompareExchange(&g_ov.initialized, 0, 0) != 1) {
-        ov_shutdown();
+    if (!g_ov.hwnd ||
+        InterlockedCompareExchange(&g_ov.initialized, 0, 0) != 1) {
+
+        int shutdown_status = ov_shutdown();
+
+        if (shutdown_status != OV_OK) {
+            return shutdown_status;
+        }
+
         return OV_ERR_INIT_FAILED;
     }
 
     return OV_OK;
 }
 
-void ov_shutdown(void) {
+int ov_shutdown(void) {
     if (InterlockedExchange(&g_ov.shutting_down, 1) == 1 && !g_ov.thread) {
-        return;
+        return OV_OK;
     }
 
     ov_internal_unregister_all_hotkeys();
@@ -308,7 +382,12 @@ void ov_shutdown(void) {
     }
 
     if (g_ov.thread) {
-        WaitForSingleObject(g_ov.thread, 5000);
+        DWORD wait_result = WaitForSingleObject(g_ov.thread, 5000);
+
+        if (wait_result != WAIT_OBJECT_0) {
+            return OV_ERR_SHUTDOWN_FAILED;
+        }
+
         CloseHandle(g_ov.thread);
         g_ov.thread = NULL;
     }
@@ -318,8 +397,13 @@ void ov_shutdown(void) {
         g_ov.ready_event = NULL;
     }
 
-    DeleteCriticalSection(&g_ov.text_lock);
+    if (g_ov.text_lock_ready) {
+        DeleteCriticalSection(&g_ov.text_lock);
+        g_ov.text_lock_ready = 0;
+    }
+
     memset(&g_ov, 0, sizeof(g_ov));
+    return OV_OK;
 }
 
 int ov_set_visible(int visible) {
@@ -327,6 +411,67 @@ int ov_set_visible(int visible) {
         return OV_ERR_NOT_INITIALIZED;
     }
     PostMessageW(g_ov.hwnd, WM_OV_SET_VISIBLE, (WPARAM)(visible ? 1 : 0), 0);
+    return OV_OK;
+}
+
+int ov_set_position(int x, int y) {
+    if (!ov_internal_is_initialized()) {
+        return OV_ERR_NOT_INITIALIZED;
+    }
+
+    int position[2] = { x, y };
+
+    if (!SendMessageW(
+        g_ov.hwnd,
+        WM_OV_SET_POSITION,
+        0,
+        (LPARAM)position
+    )) {
+        return OV_ERR_INIT_FAILED;
+    }
+
+    return OV_OK;
+}
+
+int ov_set_size(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        return OV_ERR_INVALID_ARG;
+    }
+    if (!ov_internal_is_initialized()) {
+        return OV_ERR_NOT_INITIALIZED;
+    }
+
+    int size[2] = { width, height };
+
+    if (!SendMessageW(
+        g_ov.hwnd,
+        WM_OV_SET_SIZE,
+        0,
+        (LPARAM)size
+    )) {
+        return OV_ERR_INIT_FAILED;
+    }
+
+    return OV_OK;
+}
+
+int ov_set_opacity(int alpha) {
+    if (alpha < 0 || alpha > 255) {
+        return OV_ERR_INVALID_ARG;
+    }
+    if (!ov_internal_is_initialized()) {
+        return OV_ERR_NOT_INITIALIZED;
+    }
+
+    if (!SendMessageW(
+        g_ov.hwnd,
+        WM_OV_SET_OPACITY,
+        (WPARAM)alpha,
+        0
+    )) {
+        return OV_ERR_INIT_FAILED;
+    }
+
     return OV_OK;
 }
 

@@ -10,8 +10,21 @@ if str(ROOT) not in sys.path:
 from orchestrator.bridge import OverlayConfig
 from orchestrator.pipeline import OverlayPipeline, PipelineConfig
 from orchestrator.debug_capture import make_png_capture_handler
+from orchestrator.tesseract_ocr import TesseractOcrEngine
+from orchestrator.audio import MicrophoneCapture, SystemAudioCapture
+from orchestrator.stt import GeminiSpeechToTextClient
+from orchestrator.llm.gemini import GeminiClient
+from orchestrator.config_window import show_config_window
+from orchestrator.session_context import build_system_context
 
 def main() -> None:
+    options = show_config_window()
+
+    if options is None:
+        print("Inicio cancelado por el usuario.")
+        return
+
+    system_context = build_system_context(options)
     overlay_cfg = OverlayConfig(
         x=80,
         y=80,
@@ -26,12 +39,24 @@ def main() -> None:
         capture_y=0,
         capture_width=640,
         capture_height=360,
+        system_context=system_context,
     )
-
+    ocr_engine = TesseractOcrEngine(
+        lang="eng",
+        psm=6,
+        timeout_s=5.0,
+    )
+    audio_capture = SystemAudioCapture() if options.audio_source == "system" else MicrophoneCapture()
+    stt_client = GeminiSpeechToTextClient(api_key=options.api_key)
+    llm_client = GeminiClient(api_key=options.api_key)
     pipeline = OverlayPipeline(
         overlay_cfg=overlay_cfg,
         pipeline_cfg=pipeline_cfg,
         on_capture=make_png_capture_handler(output_dir="debug_captures", enabled=True),
+        ocr_engine=ocr_engine,
+        audio_capture=audio_capture,
+        stt_client=stt_client,
+        llm_client=llm_client,
     )
     pipeline.run()
 
