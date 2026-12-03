@@ -110,8 +110,8 @@ class OverlayPipeline:
         self.overlay_cfg = overlay_cfg or OverlayConfig(
             x=80,
             y=80,
-            width=540,
-            height=240,
+            width=680,
+            height=260,
             exclude_from_capture=True,
             topmost=True,
             click_through=False,
@@ -513,12 +513,6 @@ class OverlayPipeline:
                 print(f"No se pudo registrar Ctrl+Alt+Shift+F11 (salida): {error}")
 
             bridge.set_visible(self._visible)
-            bridge.set_text(
-                "Ctrl+Alt+F6: mostrar/ocultar | Ctrl+Alt+F7: grabar/transcribir\n"
-                "F9: capturar | F10: limpiar | Flechas: mover\n"
-                "NumPad +/-: redimensionar | PageUp/Down: opacidad | Ctrl+Alt+Shift+F11: salir",
-                OvState.IDLE,
-            )
 
             try:
                 while not self._stop_event.is_set():

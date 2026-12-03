@@ -18,6 +18,31 @@ El proyecto incorpora una integración funcional experimental con Google Gemini.
 99C61281E75CE4E89502409F1C0F645B0444167D8E83025592AD6E5D54D68D53
 ```
 
+## Interfaz
+
+### Configuración
+
+![GhostLLM configuration screen](docs/images/settings.png)
+
+### Overlay
+
+![GhostLLM overlay](docs/images/overlay.png)
+
+## Atajos de teclado
+
+Todos los atajos utilizan `Ctrl+Alt`, salvo la combinación de salida.
+
+| Combinación | Acción |
+|---|---|
+| `Ctrl+Alt+F6` | Mostrar / ocultar overlay |
+| `Ctrl+Alt+F7` | Iniciar / finalizar grabación y transcripción |
+| `Ctrl+Alt+F9` | Capturar región de pantalla |
+| `Ctrl+Alt+F10` | Limpiar contenido |
+| `Ctrl+Alt+↑ ↓ ← →` | Mover ventana |
+| `Ctrl+Alt+NumPad + / -` | Aumentar / reducir tamaño |
+| `Ctrl+Alt+PgUp / PgDn` | Aumentar / reducir opacidad |
+| `Ctrl+Alt+Shift+F11` | Salir de la aplicación |
+
 ## Arquitectura general
 
 La solución separa la interacción directa con el sistema operativo de la lógica de orquestación y procesamiento:
