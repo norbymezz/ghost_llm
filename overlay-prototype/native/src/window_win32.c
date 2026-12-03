@@ -85,10 +85,12 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     wchar_t wide_header[128];
     MultiByteToWideChar(CP_UTF8, 0, header_utf8, -1, wide_header, 128);
 
+    const wchar_t* shortcuts =
+        L"Ctrl+Alt: F6 show/hide | F7 record/transcribe | F9 capture | F10 clear | ↑ ↓ ← → move | NumPad +/- resize | PgUp/PgDn opacity || Ctrl+Alt+Shift+F11: exit";
     SetBkMode(hdc, TRANSPARENT);
 
     HFONT font = CreateFontW(
-        -16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        -11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas"
     );
@@ -98,9 +100,13 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     SetTextColor(hdc, RGB(120, 190, 255));
     DrawTextW(hdc, wide_header, -1, &header_rc, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
-    RECT body_rc = { rc.left + 12, rc.top + 34, rc.right - 12, rc.bottom - 12 };
+    RECT body_rc = { rc.left + 12, rc.top + 34, rc.right - 12, rc.bottom - 58 };
     SetTextColor(hdc, RGB(230, 235, 242));
     DrawTextW(hdc, wide_buf, -1, &body_rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+
+    RECT shortcuts_rc = { rc.left + 12, rc.bottom - 34, rc.right - 12, rc.bottom - 3 };
+    SetTextColor(hdc, RGB(255, 210, 80));
+    DrawTextW(hdc, shortcuts, -1, &shortcuts_rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
 
     SelectObject(hdc, old_font);
     DeleteObject(font);
