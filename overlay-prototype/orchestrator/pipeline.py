@@ -477,11 +477,11 @@ class OverlayPipeline:
 
             bridge.set_visible(self._visible)
             if hotkey_failures:
-                warning = "Inicio parcial: algunos atajos no están disponibles:\\n" + "\\n".join(
+                warning = "Inicio parcial: algunos atajos no están disponibles:\n" + "\n".join(
                     f"- {failure}" for failure in hotkey_failures
                 )
                 if any(failure.startswith("Salir:") for failure in hotkey_failures):
-                    warning += "\\nPara cerrar la aplicación, usá Ctrl+C en la consola."
+                    warning += "\nPara cerrar la aplicación, usá Ctrl+C en la consola."
                 bridge.set_text(warning, OvState.ERROR)
 
             try:
