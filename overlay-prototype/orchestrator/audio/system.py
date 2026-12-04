@@ -11,8 +11,21 @@ class SystemAudioCapture(MicrophoneCapture):
         samplerate: int = 44100,
         block_frames: int = 4410,
     ):
-        super().__init__(samplerate, block_frames)
-        self._microphone = sc.get_microphone(
-            id=str(sc.default_speaker().name),
+        speaker = sc.default_speaker()
+
+        if speaker is None:
+            raise RuntimeError("No default speaker was found.")
+
+        loopback = sc.get_microphone(
+            id=str(speaker.name),
             include_loopback=True,
+        )
+
+        if loopback is None:
+            raise RuntimeError("Could not access default speaker loopback.")
+
+        super().__init__(
+            samplerate,
+            block_frames,
+            microphone=loopback,
         )
