@@ -15,10 +15,15 @@ class MicrophoneCapture(AudioCapture):
         self,
         samplerate: int = 44100,
         block_frames: int = 4410,
+        *,
+        microphone=None,
     ):
         self._samplerate = samplerate
         self._block_frames = block_frames
-        self._microphone = sc.default_microphone()
+        self._microphone = (
+            microphone if microphone is not None
+            else sc.default_microphone()
+        )
 
         if self._microphone is None:
             raise RuntimeError("No default microphone was found.")
