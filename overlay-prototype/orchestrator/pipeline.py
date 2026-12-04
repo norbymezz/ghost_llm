@@ -55,6 +55,39 @@ OVERLAY_MIN_ALPHA = 26  # aproximadamente 10 % de opacidad
 CaptureHandler = Callable[[int, int, int, int, bytearray, int], None]
 
 
+def register_hotkeys(bridge: OverlayBridge, cfg: PipelineConfig) -> list[str]:
+    """Register hotkeys independently and return descriptions of failures."""
+    registrations = [
+        ("Mostrar/ocultar", OvHotkeyId.TOGGLE_VISIBILITY, cfg.toggle_modifiers, cfg.toggle_vk),
+        ("Capturar región", OvHotkeyId.CAPTURE_REGION, cfg.capture_modifiers, cfg.capture_vk),
+        ("Limpiar texto", OvHotkeyId.CLEAR, cfg.clear_modifiers, cfg.clear_vk),
+        ("Mover arriba", OvHotkeyId.MOVE_UP, cfg.move_modifiers, cfg.move_up_vk),
+        ("Mover abajo", OvHotkeyId.MOVE_DOWN, cfg.move_modifiers, cfg.move_down_vk),
+        ("Mover izquierda", OvHotkeyId.MOVE_LEFT, cfg.move_modifiers, cfg.move_left_vk),
+        ("Mover derecha", OvHotkeyId.MOVE_RIGHT, cfg.move_modifiers, cfg.move_right_vk),
+        ("Aumentar tamaño", OvHotkeyId.RESIZE_INCREASE, cfg.resize_modifiers, cfg.resize_increase_vk),
+        ("Reducir tamaño", OvHotkeyId.RESIZE_DECREASE, cfg.resize_modifiers, cfg.resize_decrease_vk),
+        ("Aumentar opacidad", OvHotkeyId.OPACITY_INCREASE, cfg.opacity_modifiers, cfg.opacity_increase_vk),
+        ("Reducir opacidad", OvHotkeyId.OPACITY_DECREASE, cfg.opacity_modifiers, cfg.opacity_decrease_vk),
+        ("Grabar/detener audio", OvHotkeyId.TOGGLE_AUDIO, cfg.audio_modifiers, cfg.audio_vk),
+        ("Salir", OvHotkeyId.EXIT, cfg.exit_modifiers, cfg.exit_vk),
+    ]
+
+    failures: list[str] = []
+    for label, hotkey_id, modifiers, virtual_key in registrations:
+        try:
+            bridge.register_hotkey(hotkey_id, modifiers, virtual_key)
+        except OverlayBridgeError as error:
+            detail = str(error)
+            if "Win32 error=1409" in detail:
+                detail += " (el atajo ya está registrado por otra aplicación)"
+            failure = f"{label}: {detail}"
+            failures.append(failure)
+            print(f"No se pudo registrar el atajo — {failure}")
+
+    return failures
+
+
 @dataclass
 class PipelineConfig:
     capture_x: int = 0
@@ -440,79 +473,16 @@ class OverlayPipeline:
         with OverlayBridge(config=self.overlay_cfg) as bridge:
             bridge.register_hotkey_callback(self._enqueue_hotkey)
 
-            bridge.register_hotkey(
-                OvHotkeyId.TOGGLE_VISIBILITY,
-                self.cfg.toggle_modifiers,
-                self.cfg.toggle_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.CAPTURE_REGION,
-                self.cfg.capture_modifiers,
-                self.cfg.capture_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.CLEAR,
-                self.cfg.clear_modifiers,
-                self.cfg.clear_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.MOVE_UP,
-                self.cfg.move_modifiers,
-                self.cfg.move_up_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.MOVE_DOWN,
-                self.cfg.move_modifiers,
-                self.cfg.move_down_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.MOVE_LEFT,
-                self.cfg.move_modifiers,
-                self.cfg.move_left_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.MOVE_RIGHT,
-                self.cfg.move_modifiers,
-                self.cfg.move_right_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.RESIZE_INCREASE,
-                self.cfg.resize_modifiers,
-                self.cfg.resize_increase_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.RESIZE_DECREASE,
-                self.cfg.resize_modifiers,
-                self.cfg.resize_decrease_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.OPACITY_INCREASE,
-                self.cfg.opacity_modifiers,
-                self.cfg.opacity_increase_vk,
-            )
-            bridge.register_hotkey(
-                OvHotkeyId.OPACITY_DECREASE,
-                self.cfg.opacity_modifiers,
-                self.cfg.opacity_decrease_vk,
-            )
-            try:
-                bridge.register_hotkey(
-                    OvHotkeyId.TOGGLE_AUDIO,
-                    self.cfg.audio_modifiers,
-                    self.cfg.audio_vk,
-                )
-            except OverlayBridgeError as error:
-                print(f"No se pudo registrar Ctrl+Alt+F7: {error}")
-            try:
-                bridge.register_hotkey(
-                    OvHotkeyId.EXIT,
-                    self.cfg.exit_modifiers,
-                    self.cfg.exit_vk,
-                )
-            except OverlayBridgeError as error:
-                print(f"No se pudo registrar Ctrl+Alt+Shift+F11 (salida): {error}")
+            hotkey_failures = register_hotkeys(bridge, self.cfg)
 
             bridge.set_visible(self._visible)
+            if hotkey_failures:
+                warning = "Inicio parcial: algunos atajos no están disponibles:\n" + "\n".join(
+                    f"- {failure}" for failure in hotkey_failures
+                )
+                if any(failure.startswith("Salir:") for failure in hotkey_failures):
+                    warning += "\nPara cerrar la aplicación, usá Ctrl+C en la consola."
+                bridge.set_text(warning, OvState.ERROR)
 
             try:
                 while not self._stop_event.is_set():
