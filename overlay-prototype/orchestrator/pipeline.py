@@ -298,17 +298,56 @@ class OverlayPipeline:
             assert self.llm_client is not None
 
             audio_bytes = self.audio_capture.stop()
+
+            stt_started = time.perf_counter()
             transcription = self.stt_client.transcribe(
                 audio_bytes,
                 language="auto",
             )
+            stt_elapsed_ms = (time.perf_counter() - stt_started) * 1000
 
             if transcription.strip():
-                response = self.llm_client.generate(
+                llm_started = time.perf_counter()
+                first_chunk_ms = None
+                chunks: list[str] = []
+
+                for fragment in self.llm_client.generate_stream(
                     transcription,
                     system_context=self.cfg.system_context,
-                )
+                ):
+                    if self._stop_event.is_set():
+                        break
+
+                    if not fragment:
+                        continue
+
+                    if first_chunk_ms is None:
+                        first_chunk_ms = (
+                            time.perf_counter() - llm_started
+                        ) * 1000
+
+                    chunks.append(fragment)
+                    bridge.set_text("".join(chunks), OvState.STREAMING)
+
+                llm_elapsed_ms = (
+                    time.perf_counter() - llm_started
+                ) * 1000
+
+                response = "".join(chunks)
                 text = response.strip() or "El modelo no devolvió texto."
+
+                first_chunk_info = (
+                    f"{first_chunk_ms:.1f} ms"
+                    if first_chunk_ms is not None
+                    else "sin fragmentos"
+                )
+
+                print(
+                    f"[LATENCIA] STT: {stt_elapsed_ms:.1f} ms | "
+                    f"Primer fragmento Gemini: {first_chunk_info} | "
+                    f"Gemini total: {llm_elapsed_ms:.1f} ms"
+                )
+
             else:
                 text = "No se detectó texto."
 

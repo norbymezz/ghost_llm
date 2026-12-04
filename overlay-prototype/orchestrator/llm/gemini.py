@@ -1,5 +1,5 @@
 import os
-
+from collections.abc import Iterator
 from google import genai
 
 from orchestrator.llm.base import ApiLlmClient
@@ -35,3 +35,26 @@ class GeminiClient(ApiLlmClient):
         )
 
         return response.text or ""
+
+    def generate_stream(
+        self,
+        prompt: str,
+        system_context: str | None = None,
+    ) -> Iterator[str]:
+        if not prompt.strip():
+            raise ValueError("Prompt cannot be empty.")
+
+        stream = self._client.models.generate_content_stream(
+            model=self._model,
+            contents=prompt,
+            config=(
+                types.GenerateContentConfig(system_instruction=system_context)
+                if system_context
+                else None
+            ),
+        )
+
+        for chunk in stream:
+            text = chunk.text
+            if text:
+                yield text
