@@ -16,6 +16,7 @@ from orchestrator.stt import GeminiSpeechToTextClient
 from orchestrator.llm.gemini import GeminiClient
 from orchestrator.config_window import show_config_window
 from orchestrator.session_context import build_system_context
+from orchestrator.session_storage import DEBUG_CAPTURES_DIR
 
 def main() -> None:
     options = show_config_window()
@@ -52,7 +53,10 @@ def main() -> None:
     pipeline = OverlayPipeline(
         overlay_cfg=overlay_cfg,
         pipeline_cfg=pipeline_cfg,
-        on_capture=make_png_capture_handler(output_dir="debug_captures", enabled=True),
+        on_capture=make_png_capture_handler(
+            output_dir=DEBUG_CAPTURES_DIR,
+            enabled=True,
+        ),
         ocr_engine=ocr_engine,
         audio_capture=audio_capture,
         stt_client=stt_client,
