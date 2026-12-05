@@ -2,22 +2,30 @@ from __future__ import annotations
 
 import queue
 import threading
-import time
 from dataclasses import dataclass
 from typing import Callable
 
 from orchestrator.bridge import (
     OverlayBridge,
-    OverlayBridgeError,
     OverlayConfig,
     OvHotkeyId,
     OvState,
 )
-
+from orchestrator.hotkeys import register_hotkeys
 from orchestrator.audio.base import AudioCapture
 from orchestrator.stt.gemini_live import GeminiLiveSpeechToTextClient
-from orchestrator.capture_types import CaptureFrame, FrameOcrEngine, OcrResult
+from orchestrator.capture_types import FrameOcrEngine
 from orchestrator.llm.base import ApiLlmClient
+from orchestrator.pipeline_audio import (
+    handle_audio_hotkey,
+    on_final_transcription,
+    on_partial_transcription,
+    run_audio_stop_job,
+    run_transcription_worker,
+    stop_live_audio,
+)
+from orchestrator.pipeline_capture import run_capture_job
+
 
 # Modificadores y teclas virtuales Win32
 MOD_ALT = 0x0001
@@ -53,39 +61,6 @@ OVERLAY_OPACITY_STEP = 26  # aproximadamente 10 %
 OVERLAY_MIN_ALPHA = 26  # aproximadamente 10 % de opacidad
 
 CaptureHandler = Callable[[int, int, int, int, bytearray, int], None]
-
-
-def register_hotkeys(bridge: OverlayBridge, cfg: PipelineConfig) -> list[str]:
-    """Register hotkeys independently and return descriptions of failures."""
-    registrations = [
-        ("Mostrar/ocultar", OvHotkeyId.TOGGLE_VISIBILITY, cfg.toggle_modifiers, cfg.toggle_vk),
-        ("Capturar región", OvHotkeyId.CAPTURE_REGION, cfg.capture_modifiers, cfg.capture_vk),
-        ("Limpiar texto", OvHotkeyId.CLEAR, cfg.clear_modifiers, cfg.clear_vk),
-        ("Mover arriba", OvHotkeyId.MOVE_UP, cfg.move_modifiers, cfg.move_up_vk),
-        ("Mover abajo", OvHotkeyId.MOVE_DOWN, cfg.move_modifiers, cfg.move_down_vk),
-        ("Mover izquierda", OvHotkeyId.MOVE_LEFT, cfg.move_modifiers, cfg.move_left_vk),
-        ("Mover derecha", OvHotkeyId.MOVE_RIGHT, cfg.move_modifiers, cfg.move_right_vk),
-        ("Aumentar tamaño", OvHotkeyId.RESIZE_INCREASE, cfg.resize_modifiers, cfg.resize_increase_vk),
-        ("Reducir tamaño", OvHotkeyId.RESIZE_DECREASE, cfg.resize_modifiers, cfg.resize_decrease_vk),
-        ("Aumentar opacidad", OvHotkeyId.OPACITY_INCREASE, cfg.opacity_modifiers, cfg.opacity_increase_vk),
-        ("Reducir opacidad", OvHotkeyId.OPACITY_DECREASE, cfg.opacity_modifiers, cfg.opacity_decrease_vk),
-        ("Grabar/detener audio", OvHotkeyId.TOGGLE_AUDIO, cfg.audio_modifiers, cfg.audio_vk),
-        ("Salir", OvHotkeyId.EXIT, cfg.exit_modifiers, cfg.exit_vk),
-    ]
-
-    failures: list[str] = []
-    for label, hotkey_id, modifiers, virtual_key in registrations:
-        try:
-            bridge.register_hotkey(hotkey_id, modifiers, virtual_key)
-        except OverlayBridgeError as error:
-            detail = str(error)
-            if "Win32 error=1409" in detail:
-                detail += " (el atajo ya está registrado por otra aplicación)"
-            failure = f"{label}: {detail}"
-            failures.append(failure)
-            print(f"No se pudo registrar el atajo — {failure}")
-
-    return failures
 
 
 @dataclass
@@ -196,235 +171,30 @@ class OverlayPipeline:
             worker.join()
 
     def _run_capture_job(self, bridge: OverlayBridge) -> None:
-        w = self.cfg.capture_width
-        h = self.cfg.capture_height
-        required = w * h * 4
+        run_capture_job(self, bridge)
 
-        if len(self._capture_buf) < required:
-            self._capture_buf = bytearray(required)
-
-        try:
-            if self._stop_event.is_set():
-                return
-
-            bridge.set_status(
-                f"Capturando región ({self.cfg.capture_x}, {self.cfg.capture_y}, {w}x{h})...",
-            )
-
-            if self._stop_event.is_set():
-                return
-
-            t0 = time.perf_counter()
-            written = bridge.capture_region(
-                self.cfg.capture_x,
-                self.cfg.capture_y,
-                w,
-                h,
-                self._capture_buf,
-            )
-            capture_ts = time.perf_counter()
-            elapsed_ms = (capture_ts - t0) * 1000.0
-
-            if self._stop_event.is_set():
-                return
-
-            frame: CaptureFrame | None = None
-
-            if self.ocr_engine is not None:
-                frame = CaptureFrame(
-                    x=self.cfg.capture_x,
-                    y=self.cfg.capture_y,
-                    width=w,
-                    height=h,
-                    buffer=bytes(memoryview(self._capture_buf)[:written]),
-                    written=written,
-                    timestamp=capture_ts,
-                )
-
-            if self._stop_event.is_set():
-                return
-
-            if self.on_capture is not None:
-                self.on_capture(
-                    self.cfg.capture_x,
-                    self.cfg.capture_y,
-                    w,
-                    h,
-                    self._capture_buf,
-                    written,
-                )
-
-            if self._stop_event.is_set():
-                return
-
-            if self.ocr_engine is not None:
-                assert frame is not None
-                ocr_result: OcrResult = self.ocr_engine.recognize(frame)
-
-                if self._stop_event.is_set():
-                    return
-
-                if ocr_result.error:
-                    bridge.set_status(f"OCR error: {ocr_result.error}")
-                elif not ocr_result.text.strip():
-                    bridge.set_status("OCR: sin texto detectado.")
-                else:
-                    bridge.set_text(ocr_result.text, OvState.IDLE)
-
-                return
-
-            bridge.set_status(
-                f"Captura lista: {written} bytes en {elapsed_ms:.1f} ms."
-            )
-
-        except Exception as exc:
-            if not self._stop_event.is_set():
-                try:
-                    bridge.set_status(f"Error de captura: {exc}")
-                except Exception:
-                    pass
-        finally:
-            with self._busy_lock:
-                self._busy = False
-
+    # Delegaciones de audio: se conservan los nombres originales.
     def _on_partial_transcription(
         self,
         bridge: OverlayBridge,
         text: str,
     ) -> None:
-        if self._stop_event.is_set() or not text:
-            return
-
-        with self._utterance_lock:
-            if self._stop_event.is_set() or self._llm_busy.is_set():
-                return
-
-            try:
-                bridge.set_text(
-                    text,
-                    OvState.STREAMING,
-                )
-            except Exception as exc:
-                print(f"Error mostrando transcripción parcial: {exc}")
+        on_partial_transcription(self, bridge, text)
 
     def _on_final_transcription(self, text: str) -> None:
-        if self._stop_event.is_set():
-            return
-
-        text = text.strip()
-
-        if not text:
-            return
-
-        with self._utterance_lock:
-            if self._stop_event.is_set():
-                return
-
-            try:
-                self._utterance_queue.put_nowait(text)
-                self._llm_busy.set()
-                print(f"[STT] Intervención recibida: {text}")
-            except queue.Full:
-                print("[STT] Cola llena. Se descartó una intervención.")
+        on_final_transcription(self, text)
 
     def _run_transcription_worker(
         self,
         bridge: OverlayBridge,
     ) -> None:
-        while True:
-            transcription = self._utterance_queue.get()
-
-            try:
-                if transcription is None:
-                    break
-
-                if self._stop_event.is_set():
-                    continue
-
-                try:
-                    chunks: list[str] = []
-
-                    for fragment in self.llm_client.generate_stream(
-                        transcription,
-                        system_context=self.cfg.system_context,
-                    ):
-                        if self._stop_event.is_set():
-                            break
-
-                        if not fragment:
-                            continue
-
-                        chunks.append(fragment)
-                        bridge.set_text(
-                            "".join(chunks),
-                            OvState.RESPONSE,
-                        )
-
-                    if not self._stop_event.is_set():
-                        response = "".join(chunks).strip()
-                        bridge.set_text(
-                            response or "El modelo no devolvió texto.",
-                            OvState.RESPONSE,
-                        )
-
-                except Exception as exc:
-                    print(f"Error procesando intervención: {exc}")
-
-                    if not self._stop_event.is_set():
-                        try:
-                            bridge.set_status(f"Error LLM: {exc}")
-                        except Exception:
-                            pass
-
-                finally:
-                    with self._utterance_lock:
-                        if self._utterance_queue.empty():
-                            self._llm_busy.clear()
-
-            finally:
-                self._utterance_queue.task_done()
+        run_transcription_worker(self, bridge)
 
     def _stop_live_audio(self) -> None:
-        errors = []
-
-        try:
-            if self.audio_capture is not None:
-                self.audio_capture.stop()
-        except Exception as exc:
-            errors.append(exc)
-
-        try:
-            if self.stt_client is not None:
-                self.stt_client.stop()
-        except Exception as exc:
-            errors.append(exc)
-
-        if errors:
-            raise RuntimeError(
-                "Errores al detener la sesión: "
-                + "; ".join(str(error) for error in errors)
-            ) from errors[0]
+        stop_live_audio(self)
 
     def _run_audio_stop_job(self, bridge: OverlayBridge) -> None:
-        try:
-            self._stop_live_audio()
-
-            if not self._stop_event.is_set():
-                bridge.set_status("Escucha detenida.")
-
-        except Exception as exc:
-            print(f"Error al detener la sesión de audio: {exc}")
-
-            if not self._stop_event.is_set():
-                try:
-                    bridge.set_status(f"Error al detener el audio: {exc}")
-                except Exception:
-                    pass
-
-        finally:
-            with self._audio_lock:
-                self._audio_worker = None
-
+        run_audio_stop_job(self, bridge)
 
     def _handle_hotkey(self, bridge: OverlayBridge, hotkey_id: int) -> None:
         print(f"[HOTKEY] recibido: {hotkey_id}")
@@ -455,87 +225,7 @@ class OverlayPipeline:
                 raise
 
         elif hotkey_id == OvHotkeyId.TOGGLE_AUDIO:
-            if (
-                self.audio_capture is None
-                or self.stt_client is None
-                or self.llm_client is None
-            ):
-                bridge.set_status("Audio no configurado.")
-                return
-
-            with self._audio_lock:
-                if self._audio_recording:
-                    self._audio_recording = False
-
-                    worker = threading.Thread(
-                        target=self._run_audio_stop_job,
-                        args=(bridge,),
-                        daemon=True,
-                    )
-                    self._audio_worker = worker
-
-                    try:
-                        worker.start()
-                    except RuntimeError as exc:
-                        self._audio_worker = None
-                        bridge.set_status(f"No se pudo detener el audio: {exc}")
-
-                else:
-                    if (
-                        self._audio_worker is not None
-                        and self._audio_worker.is_alive()
-                    ):
-                        bridge.set_status("Esperando a que finalice la operación de audio...")
-                        return
-
-                    if (
-                        self._transcription_worker is None
-                        or not self._transcription_worker.is_alive()
-                    ):
-                        bridge.set_status("El procesador de transcripciones no está disponible.")
-                        return
-
-                    try:
-                        print("[AUDIO] Iniciando Gemini por hotkey")
-                        self.stt_client.start(
-                            on_partial=lambda text: (
-                                self._on_partial_transcription(bridge, text)
-                            ),
-                            on_final=self._on_final_transcription,
-                        )
-
-                        audio_chunks_seen = 0
-
-                        def _send_audio_to_gemini(pcm: bytes) -> None:
-                            nonlocal audio_chunks_seen
-                            audio_chunks_seen += 1
-
-                            if audio_chunks_seen <= 5:
-                                print(
-                                    f"[AUDIO -> GEMINI] "
-                                    f"Bloque {audio_chunks_seen}: {len(pcm)} bytes"
-                                )
-
-                            self.stt_client.send_audio(pcm)
-
-                        self.audio_capture.start(_send_audio_to_gemini)
-
-                        self._audio_recording = True
-
-                        bridge.set_status("Escuchando audio remoto...")
-
-                    except Exception as exc:
-                        try:
-                            self.audio_capture.stop()
-                        except Exception:
-                            pass
-
-                        try:
-                            self.stt_client.stop()
-                        except Exception:
-                            pass
-
-                        bridge.set_status(f"No se pudo iniciar la escucha: {exc}")
+            handle_audio_hotkey(self, bridge)
 
         elif hotkey_id == OvHotkeyId.CLEAR:
             bridge.set_text("", OvState.IDLE)
@@ -563,7 +253,7 @@ class OverlayPipeline:
             x = self._overlay_x + OVERLAY_MOVE_STEP
             bridge.set_position(x, self._overlay_y)
             self._overlay_x = x
-        
+
         elif hotkey_id == OvHotkeyId.RESIZE_INCREASE:
             width = self._overlay_width + OVERLAY_RESIZE_WIDTH_STEP
             height = self._overlay_height + OVERLAY_RESIZE_HEIGHT_STEP
@@ -590,7 +280,10 @@ class OverlayPipeline:
             self._overlay_alpha = alpha
 
         elif hotkey_id == OvHotkeyId.OPACITY_DECREASE:
-            alpha = max(OVERLAY_MIN_ALPHA, self._overlay_alpha - OVERLAY_OPACITY_STEP)
+            alpha = max(
+                OVERLAY_MIN_ALPHA,
+                self._overlay_alpha - OVERLAY_OPACITY_STEP,
+            )
             bridge.set_opacity(alpha)
             self._overlay_alpha = alpha
 

@@ -13,6 +13,21 @@ El proyecto se divide en los siguientes componentes:
 
 El contrato C se mantiene independiente de Python. El wrapper `ctypes` utiliza UTF-8 para el intercambio de texto.
 
+### Estructura interna del orquestador
+
+El orquestador mantiene `OverlayPipeline` como punto central de coordinación. Para separar responsabilidades, las operaciones específicas se distribuyen en módulos independientes:
+
+| Módulo | Responsabilidad |
+|---|---|
+| `pipeline.py` | Configuración, estado compartido, coordinación de componentes y ciclo de vida del pipeline. |
+| `hotkeys.py` | Registro de atajos globales y gestión de errores de registro. |
+| `pipeline_capture.py` | Captura de regiones de pantalla, construcción de frames y ejecución del OCR. |
+| `pipeline_audio.py` | Inicio y detención de la captura de audio, recepción de transcripciones y procesamiento de intervenciones mediante el LLM. |
+
+`OverlayPipeline` conserva el estado compartido y delega las operaciones en los módulos especializados. Se mantienen los métodos de acceso originales para preservar la compatibilidad con los componentes y las pruebas existentes.
+
+Esta separación busca reducir el acoplamiento, facilitar el mantenimiento y permitir que cada área evolucione independientemente, sin alterar el comportamiento funcional del sistema.
+
 ### Interacción con el overlay
 
 La ventana overlay admite controles independientes de la captura:
