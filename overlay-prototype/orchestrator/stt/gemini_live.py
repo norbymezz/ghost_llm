@@ -1,8 +1,8 @@
-
 import asyncio
 import os
 import queue
 import threading
+import traceback
 from collections.abc import Callable
 
 from google import genai
@@ -211,6 +211,11 @@ class GeminiLiveSpeechToTextClient:
                         )
 
         except Exception as error:
+            print("[GEMINI ERROR] Falló la sesión Live")
+            print(f"[GEMINI ERROR] Tipo: {type(error).__name__}")
+            print(f"[GEMINI ERROR] Detalle: {error}")
+            traceback.print_exc()
+
             self._error = error
             self._connected.set()
 
