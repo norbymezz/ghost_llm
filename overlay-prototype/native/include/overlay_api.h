@@ -80,6 +80,7 @@ OV_API int ov_set_position(int x, int y);
 OV_API int ov_set_size(int width, int height);
 OV_API int ov_set_opacity(int alpha);
 OV_API int ov_set_text(const char* utf8_text, int state_code);
+OV_API int ov_set_status(const char* utf8_status);
 
 /* Registro de atajos globales */
 OV_API int ov_register_hotkey_callback(OvHotkeyCallback cb, void* user_data);

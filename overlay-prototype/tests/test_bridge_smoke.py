@@ -11,6 +11,7 @@ def test_bridge_load_text_and_visibility():
     bridge.init()
     try:
         bridge.set_text("Prueba de texto")
+        bridge.set_status("Prueba de estado")
         bridge.set_visible(False)
         bridge.set_visible(True)
     finally:

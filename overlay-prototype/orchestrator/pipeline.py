@@ -207,9 +207,8 @@ class OverlayPipeline:
             if self._stop_event.is_set():
                 return
 
-            bridge.set_text(
+            bridge.set_status(
                 f"Capturando región ({self.cfg.capture_x}, {self.cfg.capture_y}, {w}x{h})...",
-                OvState.STREAMING,
             )
 
             if self._stop_event.is_set():
@@ -266,29 +265,22 @@ class OverlayPipeline:
                     return
 
                 if ocr_result.error:
-                    bridge.set_text(
-                        f"OCR error: {ocr_result.error}",
-                        OvState.IDLE,
-                    )
+                    bridge.set_status(f"OCR error: {ocr_result.error}")
                 elif not ocr_result.text.strip():
-                    bridge.set_text(
-                        "OCR: sin texto detectado.",
-                        OvState.IDLE,
-                    )
+                    bridge.set_status("OCR: sin texto detectado.")
                 else:
                     bridge.set_text(ocr_result.text, OvState.IDLE)
 
                 return
 
-            bridge.set_text(
-                f"Captura lista: {written} bytes en {elapsed_ms:.1f} ms.",
-                OvState.IDLE,
+            bridge.set_status(
+                f"Captura lista: {written} bytes en {elapsed_ms:.1f} ms."
             )
 
         except Exception as exc:
             if not self._stop_event.is_set():
                 try:
-                    bridge.set_text(f"Error de captura: {exc}", OvState.IDLE)
+                    bridge.set_status(f"Error de captura: {exc}")
                 except Exception:
                     pass
         finally:
@@ -380,10 +372,7 @@ class OverlayPipeline:
 
                     if not self._stop_event.is_set():
                         try:
-                            bridge.set_text(
-                                f"Error LLM: {exc}",
-                                OvState.ERROR,
-                            )
+                            bridge.set_status(f"Error LLM: {exc}")
                         except Exception:
                             pass
 
@@ -421,20 +410,14 @@ class OverlayPipeline:
             self._stop_live_audio()
 
             if not self._stop_event.is_set():
-                bridge.set_text(
-                    "Escucha detenida.",
-                    OvState.IDLE,
-                )
+                bridge.set_status("Escucha detenida.")
 
         except Exception as exc:
             print(f"Error al detener la sesión de audio: {exc}")
 
             if not self._stop_event.is_set():
                 try:
-                    bridge.set_text(
-                        f"Error al detener el audio: {exc}",
-                        OvState.ERROR,
-                    )
+                    bridge.set_status(f"Error al detener el audio: {exc}")
                 except Exception:
                     pass
 
@@ -477,10 +460,7 @@ class OverlayPipeline:
                 or self.stt_client is None
                 or self.llm_client is None
             ):
-                bridge.set_text(
-                    "Audio no configurado.",
-                    OvState.IDLE,
-                )
+                bridge.set_status("Audio no configurado.")
                 return
 
             with self._audio_lock:
@@ -498,30 +478,21 @@ class OverlayPipeline:
                         worker.start()
                     except RuntimeError as exc:
                         self._audio_worker = None
-                        bridge.set_text(
-                            f"No se pudo detener el audio: {exc}",
-                            OvState.ERROR,
-                        )
+                        bridge.set_status(f"No se pudo detener el audio: {exc}")
 
                 else:
                     if (
                         self._audio_worker is not None
                         and self._audio_worker.is_alive()
                     ):
-                        bridge.set_text(
-                            "Esperando a que finalice la operación de audio...",
-                            OvState.STREAMING,
-                        )
+                        bridge.set_status("Esperando a que finalice la operación de audio...")
                         return
 
                     if (
                         self._transcription_worker is None
                         or not self._transcription_worker.is_alive()
                     ):
-                        bridge.set_text(
-                            "El procesador de transcripciones no está disponible.",
-                            OvState.ERROR,
-                        )
+                        bridge.set_status("El procesador de transcripciones no está disponible.")
                         return
 
                     try:
@@ -551,10 +522,7 @@ class OverlayPipeline:
 
                         self._audio_recording = True
 
-                        bridge.set_text(
-                            "Escuchando audio remoto...",
-                            OvState.STREAMING,
-                        )
+                        bridge.set_status("Escuchando audio remoto...")
 
                     except Exception as exc:
                         try:
@@ -567,13 +535,11 @@ class OverlayPipeline:
                         except Exception:
                             pass
 
-                        bridge.set_text(
-                            f"No se pudo iniciar la escucha: {exc}",
-                            OvState.ERROR,
-                        )
+                        bridge.set_status(f"No se pudo iniciar la escucha: {exc}")
 
         elif hotkey_id == OvHotkeyId.CLEAR:
             bridge.set_text("", OvState.IDLE)
+            bridge.set_status("")
 
         elif hotkey_id == OvHotkeyId.EXIT:
             self.stop()
@@ -650,7 +616,7 @@ class OverlayPipeline:
                 )
                 if any(failure.startswith("Salir:") for failure in hotkey_failures):
                     warning += "\nPara cerrar la aplicación, usá Ctrl+C en la consola."
-                bridge.set_text(warning, OvState.ERROR)
+                bridge.set_status(warning)
 
             try:
                 while not self._stop_event.is_set():
