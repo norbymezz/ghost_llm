@@ -48,7 +48,11 @@ Todos los atajos utilizan `Ctrl+Alt`, salvo la combinación de salida.
 La solución separa la interacción directa con el sistema operativo de la lógica de orquestación y procesamiento:
 
 - **Módulo nativo (`overlay-prototype/native/`) en C:** gestiona la ventana (`HWND`), aplica `SetWindowDisplayAffinity` con `WDA_EXCLUDEFROMCAPTURE`, mantiene el *message loop* de Win32, registra *hotkeys* globales, captura regiones de pantalla mediante Win32 GDI y renderiza texto/estado de forma segura entre hilos.
-- **Orquestador (`overlay-prototype/orchestrator/`) en Python:** conecta con la DLL vía `ctypes`, despacha eventos desde una cola *thread-safe* y coordina el ciclo de captura y actualización del overlay.
+- **Orquestador (`overlay-prototype/orchestrator/`) en Python:** conecta con la DLL vía `ctypes`, despacha eventos desde una cola *thread-safe* y coordina el ciclo de captura y actualización del overlay. Su implementación está distribuida en módulos especializados:
+  - `pipeline.py`: configuración, estado compartido y coordinación general.
+  - `hotkeys.py`: registro de atajos globales.
+  - `pipeline_capture.py`: captura de pantalla y procesamiento OCR.
+  - `pipeline_audio.py`: captura de audio, transcripción y procesamiento de respuestas LLM.
 
 ```text
 [Hotkeys / Win32 Loop (C)]
