@@ -23,10 +23,13 @@ class FakeLLM:
 class FakeBridge:
     def __init__(self):
         self.updates = []
+        self.statuses = []
 
     def set_text(self, text, state):
         self.updates.append((text, state))
 
+    def set_status(self, text):
+        self.statuses.append(text)
 
 def test_transcription_worker_updates_overlay_progressively():
     pipeline = OverlayPipeline(llm_client=FakeLLM())
@@ -43,3 +46,20 @@ def test_transcription_worker_updates_overlay_progressively():
         ("Hola mundo!", OvState.RESPONSE),
         ("Hola mundo!", OvState.RESPONSE),
     ]
+
+class FailingLLM:
+    def generate_stream(self, prompt, system_context=None):
+        raise RuntimeError("falló Gemini")
+
+
+def test_transcription_worker_reports_llm_error_as_status():
+    pipeline = OverlayPipeline(llm_client=FailingLLM())
+    bridge = FakeBridge()
+
+    pipeline._utterance_queue.put("Pregunta de prueba")
+    pipeline._utterance_queue.put(None)
+
+    pipeline._run_transcription_worker(bridge)
+
+    assert bridge.updates == []
+    assert bridge.statuses == ["Error LLM: falló Gemini"]

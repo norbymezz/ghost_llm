@@ -15,6 +15,7 @@ OutputBaseFilename=GhostLLM-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=assets\GhostLLM.ico
 UninstallDisplayIcon={app}\GhostLLM.exe
 
 [Tasks]

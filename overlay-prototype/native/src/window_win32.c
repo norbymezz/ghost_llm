@@ -32,6 +32,7 @@ typedef struct {
     CRITICAL_SECTION text_lock;
     int text_lock_ready;
     char text_utf8[MAX_TEXT_BYTES];
+    char status_utf8[512];
     int state_code;
 
     OvConfig cfg;
@@ -68,12 +69,17 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     DeleteObject(border_pen);
 
     char local_copy[MAX_TEXT_BYTES];
+    char local_status[512];
     int local_state = OV_STATE_IDLE;
 
     EnterCriticalSection(&g_ov.text_lock);
     memcpy(local_copy, g_ov.text_utf8, sizeof(local_copy));
+    memcpy(local_status, g_ov.status_utf8, sizeof(local_status));
     local_state = g_ov.state_code;
     LeaveCriticalSection(&g_ov.text_lock);
+
+    local_copy[MAX_TEXT_BYTES - 1] = '\0';
+    local_status[sizeof(local_status) - 1] = '\0';
 
     wchar_t wide_buf[MAX_TEXT_BYTES];
     int wide_len = MultiByteToWideChar(CP_UTF8, 0, local_copy, -1, wide_buf, MAX_TEXT_BYTES);
@@ -81,10 +87,18 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
         wcscpy_s(wide_buf, MAX_TEXT_BYTES, L"(UTF-8 decode error)");
     }
 
-    char header_utf8[128];
-    snprintf(header_utf8, sizeof(header_utf8), "GhostOverlay %s", state_to_label(local_state));
-    wchar_t wide_header[128];
-    MultiByteToWideChar(CP_UTF8, 0, header_utf8, -1, wide_header, 128);
+    const wchar_t* wide_header = L"GhostLLM";
+    wchar_t wide_status[512] = L"";
+
+    if (local_status[0] != '\0') {
+        int status_len = MultiByteToWideChar(
+            CP_UTF8, 0, local_status, -1, wide_status, 512
+        );
+
+        if (status_len <= 0) {
+            wcscpy_s(wide_status, 512, L"(status error)");
+        }
+    }
 
     const wchar_t* shortcuts =
         L"Ctrl+Alt: F6 show/hide | F7 record/transcribe | F9 capture | F10 clear | ↑ ↓ ← → move | NumPad +/- resize | PgUp/PgDn opacity || Ctrl+Alt+Shift+F11: exit";
@@ -97,9 +111,14 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     );
     HFONT old_font = (HFONT)SelectObject(hdc, font);
 
-    RECT header_rc = { rc.left + 12, rc.top + 8, rc.right - 12, rc.top + 30 };
+    RECT title_rc = { rc.left + 12, rc.top + 8, rc.left + 100, rc.top + 30 };
     SetTextColor(hdc, RGB(120, 190, 255));
-    DrawTextW(hdc, wide_header, -1, &header_rc, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(hdc, wide_header, -1, &title_rc, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+
+    RECT status_rc = { rc.left + 108, rc.top + 8, rc.right - 12, rc.top + 30 };
+    SetTextColor(hdc, RGB(170, 180, 195));
+    DrawTextW(hdc, wide_status, -1, &status_rc,
+        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     RECT body_rc = { rc.left + 12, rc.top + 34, rc.right - 12, rc.bottom - 58 };
     if (local_state == OV_STATE_RESPONSE) {
@@ -331,6 +350,7 @@ int ov_init(const OvConfig* cfg) {
     g_ov.cfg = *cfg;
     g_ov.state_code = OV_STATE_IDLE;
     snprintf(g_ov.text_utf8, sizeof(g_ov.text_utf8), "Ventana lista. Esperando eventos...");
+    g_ov.status_utf8[0] = '\0';
 
     InitializeCriticalSection(&g_ov.text_lock);
     g_ov.text_lock_ready = 1;
@@ -507,6 +527,32 @@ int ov_set_text(const char* utf8_text, int state_code) {
     PostMessageW(g_ov.hwnd, WM_OV_REDRAW_TEXT, 0, 0);
     return OV_OK;
 }
+
+int ov_set_status(const char* utf8_status) {
+    if (!utf8_status) {
+        return OV_ERR_INVALID_ARG;
+    }
+
+    if (InterlockedCompareExchange(&g_ov.initialized, 0, 0) != 1 || !g_ov.hwnd) {
+        return OV_ERR_NOT_INITIALIZED;
+    }
+
+    EnterCriticalSection(&g_ov.text_lock);
+
+    size_t len = strlen(utf8_status);
+    if (len >= sizeof(g_ov.status_utf8)) {
+        len = sizeof(g_ov.status_utf8) - 1;
+    }
+
+    memcpy(g_ov.status_utf8, utf8_status, len);
+    g_ov.status_utf8[len] = '\0';
+
+    LeaveCriticalSection(&g_ov.text_lock);
+
+    PostMessageW(g_ov.hwnd, WM_OV_REDRAW_TEXT, 0, 0);
+    return OV_OK;
+}
+
 HWND ov_internal_get_hwnd(void) {
     return g_ov.hwnd;
 }

@@ -136,6 +136,9 @@ class OverlayBridge:
         self._lib.ov_set_text.argtypes = [ctypes.c_char_p, ctypes.c_int]
         self._lib.ov_set_text.restype = ctypes.c_int
 
+        self._lib.ov_set_status.argtypes = [ctypes.c_char_p]
+        self._lib.ov_set_status.restype = ctypes.c_int
+
         self._lib.ov_register_hotkey_callback.argtypes = [_HOTKEY_CALLBACK_TYPE, ctypes.c_void_p]
         self._lib.ov_register_hotkey_callback.restype = ctypes.c_int
 
@@ -198,6 +201,11 @@ class OverlayBridge:
         encoded = text.encode("utf-8", errors="replace")
         status = self._lib.ov_set_text(encoded, int(state))
         self._check(status, "ov_set_text")
+
+    def set_status(self, status: str) -> None:
+        encoded = status.encode("utf-8", errors="replace")
+        status = self._lib.ov_set_status(encoded)
+        self._check(status, "ov_set_status")
 
     def register_hotkey_callback(self, callback: Callable[[int], None]) -> None:
         self._user_callback = callback
