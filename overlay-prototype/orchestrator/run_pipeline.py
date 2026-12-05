@@ -12,7 +12,7 @@ from orchestrator.pipeline import OverlayPipeline, PipelineConfig
 from orchestrator.debug_capture import make_png_capture_handler
 from orchestrator.tesseract_ocr import TesseractOcrEngine
 from orchestrator.audio import MicrophoneCapture, SystemAudioCapture
-from orchestrator.stt import GeminiSpeechToTextClient
+from orchestrator.stt import GeminiLiveSpeechToTextClient
 from orchestrator.llm.gemini import GeminiClient
 from orchestrator.config_window import show_config_window
 from orchestrator.session_context import build_system_context
@@ -48,7 +48,7 @@ def main() -> None:
         timeout_s=5.0,
     )
     audio_capture = SystemAudioCapture() if options.audio_source == "system" else MicrophoneCapture()
-    stt_client = GeminiSpeechToTextClient(api_key=options.api_key)
+    stt_client = GeminiLiveSpeechToTextClient(api_key=options.api_key)
     llm_client = GeminiClient(api_key=options.api_key)
     pipeline = OverlayPipeline(
         overlay_cfg=overlay_cfg,

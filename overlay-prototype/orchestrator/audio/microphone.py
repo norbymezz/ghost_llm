@@ -1,25 +1,29 @@
-import io
+
 import threading
-import wave
+from collections.abc import Callable
 
 import numpy as np
 import soundcard as sc
+from scipy.signal import resample_poly
 
 from orchestrator.audio.base import AudioCapture
 
 
 class MicrophoneCapture(AudioCapture):
-    """Microphone audio capture using SoundCard."""
+    """Streaming microphone capture using SoundCard."""
 
     def __init__(
         self,
         samplerate: int = 44100,
+        target_samplerate: int = 16000,
         block_frames: int = 4410,
         *,
         microphone=None,
     ):
         self._samplerate = samplerate
+        self._target_samplerate = target_samplerate
         self._block_frames = block_frames
+
         self._microphone = (
             microphone if microphone is not None
             else sc.default_microphone()
@@ -28,18 +32,18 @@ class MicrophoneCapture(AudioCapture):
         if self._microphone is None:
             raise RuntimeError("No default microphone was found.")
 
-        self._chunks = []
+        self._on_audio_chunk = None
         self._stop_event = threading.Event()
         self._thread = None
         self._error = None
         self._lock = threading.Lock()
 
-    def start(self) -> None:
+    def start(self, on_audio_chunk: Callable[[bytes], None]) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 raise RuntimeError("Audio capture is already running.")
 
-            self._chunks = []
+            self._on_audio_chunk = on_audio_chunk
             self._error = None
             self._stop_event.clear()
 
@@ -55,42 +59,49 @@ class MicrophoneCapture(AudioCapture):
                 samplerate=self._samplerate,
                 blocksize=self._block_frames,
             ) as recorder:
+
                 while not self._stop_event.is_set():
-                    chunk = recorder.record(numframes=self._block_frames)
-                    if len(chunk) > 0:
-                        self._chunks.append(chunk)
+                    audio = recorder.record(
+                        numframes=self._block_frames
+                    )
+
+                    if len(audio) == 0:
+                        continue
+
+                    # Estéreo -> mono
+                    mono = audio.mean(axis=1)
+
+                    # Remuestreo a 16 kHz
+                    resampled = resample_poly(
+                        mono,
+                        self._target_samplerate,
+                        self._samplerate,
+                    )
+
+                    # float32 -> PCM int16
+                    pcm = (
+                        np.clip(resampled, -1.0, 1.0) * 32767
+                    ).astype(np.int16)
+
+                    self._on_audio_chunk(pcm.tobytes())
 
         except Exception as error:
             self._error = error
 
-    def stop(self) -> bytes:
+    def stop(self) -> None:
         with self._lock:
             if self._thread is None:
-                raise RuntimeError("Audio capture has not been started.")
+                return
 
             thread = self._thread
             self._stop_event.set()
 
         thread.join()
 
-        self._thread = None
+        with self._lock:
+            if self._thread is thread:
+                self._thread = None
+                self._on_audio_chunk = None
 
         if self._error is not None:
-            raise RuntimeError("Microphone recording failed.") from self._error
-
-        if not self._chunks:
-            raise RuntimeError("No audio was captured.")
-
-        audio = np.concatenate(self._chunks, axis=0)
-        audio = np.clip(audio, -1.0, 1.0)
-        pcm = (audio * 32767).astype(np.int16)
-
-        buffer = io.BytesIO()
-
-        with wave.open(buffer, "wb") as wav:
-            wav.setnchannels(pcm.shape[1])
-            wav.setsampwidth(2)
-            wav.setframerate(self._samplerate)
-            wav.writeframes(pcm.tobytes())
-
-        return buffer.getvalue()
+            raise RuntimeError("Audio recording failed.") from self._error

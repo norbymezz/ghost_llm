@@ -4,9 +4,11 @@ Prototipo experimental para Windows que combina un módulo nativo en C (Win32) c
 
 ## Arquitectura
 
+El proyecto se divide en los siguientes componentes:
+
 - **Native (C):** administra la ventana overlay, los atajos globales y la captura de regiones de pantalla.
 - **Bridge (Python / ctypes):** comunica Python con la DLL nativa mediante una API C.
-- **Orchestrator (Python):** coordina los eventos, la captura y la actualización del overlay.
+- **Orchestrator (Python):** coordina la captura de pantalla, el OCR, el audio, la transcripción y las respuestas del LLM.
 - **Debug capture:** convierte los buffers BGRA a RGBA y permite guardar capturas como archivos PNG.
 
 El contrato C se mantiene independiente de Python. El wrapper `ctypes` utiliza UTF-8 para el intercambio de texto.
@@ -71,6 +73,7 @@ El pipeline admite motores OCR desacoplados mediante el protocolo `FrameOcrEngin
 Se utiliza Tesseract OCR 5 mediante `pytesseract`.
 
 **Requisitos:**
+
 - Tesseract OCR 5 y el modelo de idioma `eng`.
 - Python con `pytesseract` y Pillow.
 - En la distribución empaquetada, Tesseract se incluye junto con la aplicación. Si no encuentra esa copia, el programa busca la instalación local en `C:\Program Files\Tesseract-OCR`.
@@ -86,6 +89,7 @@ Ejecutable configurado actualmente:
 `C:\Program Files\Tesseract-OCR\tesseract.exe`
 
 **Configuración inicial:**
+
 - Motor LSTM (`--oem 1`).
 - Segmentación de página PSM 6.
 - Preservación de espacios entre palabras.
@@ -101,6 +105,7 @@ El tiempo informado incluye conversión de imagen y reconocimiento.
 ### Limitaciones conocidas
 
 El OCR reconoce texto, pero no garantiza reconstruir fielmente:
+
 - Sangrías y espacios consecutivos.
 - Posiciones originales de los caracteres.
 - Estructura exacta del código fuente.
@@ -109,43 +114,77 @@ La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
 
 ## Integración LLM: Google Gemini
 
-Se implementó una primera integración experimental que permite ingresar prompts desde la consola, enviarlos a Google Gemini y visualizar las respuestas en la ventana overlay.
+Se implementó una integración experimental con Google Gemini mediante el SDK oficial `google-genai`.
+
+La clase `GeminiClient` permite enviar consultas y recibir respuestas. También ofrece generación progresiva mediante `generate_stream`, utilizada por el pipeline principal para actualizar el overlay a medida que llegan los fragmentos de texto.
+
+La autenticación requiere una clave de Google AI Studio, ingresada por el usuario en la ventana inicial de configuración.
 
 ## Pipeline de audio: STT + LLM
 
-El pipeline permite capturar audio desde el micrófono, transcribirlo mediante Google Gemini STT y enviar el texto resultante a Gemini LLM junto con un contexto de sistema. La respuesta se muestra en el overlay.
+El pipeline permite capturar audio desde el micrófono o desde el audio del sistema, transcribirlo en tiempo real mediante Google Gemini Live y enviar las intervenciones reconocidas a Gemini LLM.
 
-El procesamiento posterior a la captura se ejecuta en un worker, evitando bloquear el manejo de eventos de la aplicación.
+La captura de audio produce bloques PCM de 16 kHz. Estos bloques se transmiten a una sesión persistente de Gemini Live, evitando crear una conexión nueva para cada fragmento.
 
-- **Entradas de audio:** micrófono local o loopback del dispositivo de salida predeterminado, seleccionables desde la ventana de configuración.
-- **STT:** Google Gemini.
-- **LLM:** Google Gemini.
-- **Salida:** respuesta textual en el overlay.
-- **Atajo:** `Ctrl+Alt+F7` para iniciar y detener la captura.
-
-La captura de audio del sistema se implementa mediante loopback del dispositivo de salida predeterminado, sin depender de la aplicación que reproduce el audio.
-
-### Arquitectura actual
+### Flujo de procesamiento
 
 ```text
-[Console Input]
-      │
-      ▼
-[GeminiClient]
-      │
-      ▼
-[Google Gemini API]
-      │
-      ▼
-[OverlayBridge]
-      │
-      ▼
-[Win32 Overlay]
+[Micrófono / Loopback del sistema]
+              |
+              v
+       [AudioCapture]
+       PCM 16 kHz
+              |
+              v
+       [Gemini Live STT]
+          |         |
+          v         v
+       Parcial     Final
+          |         |
+          v         v
+      [Overlay]  [Cola de intervenciones]
+                        |
+                        v
+                  [LLM Worker]
+                        |
+                        v
+                  [GeminiClient]
+                  generate_stream
+                        |
+                        v
+                 [OverlayBridge]
+                        |
+                        v
+                 [Win32 Overlay]
 ```
 
-La interacción permite realizar consultas sucesivas sin reiniciar el programa. Los errores de consulta se muestran en la consola y en el overlay.
+Las transcripciones parciales actualizan el overlay durante la captura. Las transcripciones finales se incorporan a una cola de intervenciones para su procesamiento.
 
-### Modelo configurado
+El worker del LLM consume las intervenciones y genera respuestas progresivamente. Los fragmentos recibidos se acumulan y se muestran en el overlay mediante el estado `RESPONSE`.
+
+### Componentes
+
+- **Entradas de audio:** micrófono local o loopback del dispositivo de salida predeterminado, seleccionables desde la ventana de configuración.
+- **Captura:** `MicrophoneCapture` y `SystemAudioCapture`.
+- **STT:** `GeminiLiveSpeechToTextClient`.
+- **LLM:** `GeminiClient`.
+- **Procesamiento:** workers independientes para captura, transcripción y generación de respuestas.
+- **Salida:** transcripción y respuesta textual en el overlay.
+- **Atajo:** `Ctrl+Alt+F7` para iniciar y detener la captura.
+
+La captura de audio del sistema se implementa mediante loopback del dispositivo de salida predeterminado, sin depender de la aplicación que reproduce el audio. Puede capturar audio proveniente de aplicaciones como Google Meet, Microsoft Teams, Zoom u otras.
+
+### Modelos configurados
+
+**STT — Gemini Live**
+
+Modelo utilizado:
+
+- `gemini-3.5-transcribe-live`
+
+La sesión recibe audio PCM a 16 kHz y proporciona transcripciones parciales y finales.
+
+**LLM — Gemini**
 
 Modelo utilizado y probado:
 
@@ -156,7 +195,7 @@ Otros modelos ensayados:
 - `gemini-3.8-flash`: respondió `503 UNAVAILABLE` por alta demanda.
 - `gemini-flash-latest`: respondió `503 UNAVAILABLE` por alta demanda.
 
-Estos errores corresponden a disponibilidad del servicio, no a fallos de la integración local. El modelo activo puede cambiarse al inicializar `GeminiClient`.
+Estos errores corresponden a disponibilidad del servicio, no necesariamente a fallos de la integración local. El modelo activo puede cambiarse al inicializar `GeminiClient`.
 
 ### Dependencias y configuración
 
@@ -172,17 +211,17 @@ La autenticación requiere una clave de Google AI Studio, ingresada por el usuar
 
 No se debe incluir la clave en el código fuente ni en el repositorio.
 
-### Ejecución de la prueba interactiva
+### Prueba manual de Gemini
 
 Desde la raíz del repositorio:
 
 ```powershell
-python .\overlay-prototype\tests\test_gemini_overlay.py
+python .\overlay-prototype\tests\manual_gemini_overlay.py
 ```
 
-El programa solicita prompts en la consola y muestra las respuestas completas en el overlay. Permite realizar consultas sucesivas sin reiniciar la aplicación. La respuesta se recibe completa antes de actualizar el overlay. El estado `STREAMING` se utiliza actualmente como etiqueta visual y no implica transmisión incremental de tokens.
+El script permite probar manualmente la integración con Gemini desde la consola y visualizar los resultados en el overlay. Permite realizar consultas sucesivas sin reiniciar la aplicación.
 
-Para finalizar, ingresar `/salir` en la consola.
+Esta prueba manual es independiente del flujo principal de audio.
 
 ## Estado actual
 
@@ -211,14 +250,15 @@ Implementado y probado:
 - Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
 - Selección de la fuente de audio y configuración de Gemini desde la ventana inicial.
 - Ingreso y validación de la API key de Google Gemini.
-- Transcripción de audio mediante Google Gemini STT.
-- Integración del flujo STT → LLM en `OverlayPipeline`, con ejecución en un worker y visualización de la respuesta en el overlay.
+- Transcripción de audio en tiempo real mediante una sesión persistente de Gemini Live.
+- Visualización de transcripciones parciales y procesamiento de transcripciones finales.
+- Integración del flujo STT → LLM en `OverlayPipeline`, con workers y respuestas progresivas mediante `generate_stream`.
 
 La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
 
 La geometría del overlay todavía no controla automáticamente la geometría de captura: ambas se configuran de manera independiente.
 
-La fidelidad del reconocimiento sobre código fuente todavía requiere evaluación.
+La fidelidad del reconocimiento OCR sobre código fuente todavía requiere evaluación.
 
 ## Construcción
 
@@ -254,13 +294,13 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 ## Pendiente
 
 ### Interfaz del overlay y captura
+
 - Sincronizar opcionalmente la geometría del overlay con la región de captura.
 - Permitir ajustar la región de captura de manera independiente cuando sea necesario.
 - Revisar el escalado DPI de Windows.
 
 ### OCR
+
 - Evaluar fidelidad sobre código fuente.
 - Mejorar la reconstrucción de espacios, sangrías y saltos de línea.
 - Medir latencia y rendimiento bajo carga.
-
-### Evolución

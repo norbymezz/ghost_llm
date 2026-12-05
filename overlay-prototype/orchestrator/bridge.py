@@ -22,7 +22,7 @@ class OvState(IntEnum):
     THINKING = 2
     STREAMING = 3
     ERROR = 4
-
+    RESPONSE = 5
 
 class OvHotkeyId(IntEnum):
     TOGGLE_VISIBILITY = 1

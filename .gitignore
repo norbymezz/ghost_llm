@@ -21,3 +21,4 @@ debug_captures/
 
 # Audio test recordings
 /mic*_test.wav
+/mic*_test_*.wav

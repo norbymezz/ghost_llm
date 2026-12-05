@@ -45,6 +45,7 @@ static const char* state_to_label(int state_code) {
         case OV_STATE_THINKING:  return "[THINKING]";
         case OV_STATE_STREAMING: return "[STREAMING]";
         case OV_STATE_ERROR:     return "[ERROR]";
+        case OV_STATE_RESPONSE: return "[RESPONSE]";
         case OV_STATE_IDLE:
         default:                 return "[IDLE]";
     }
@@ -101,7 +102,11 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     DrawTextW(hdc, wide_header, -1, &header_rc, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
     RECT body_rc = { rc.left + 12, rc.top + 34, rc.right - 12, rc.bottom - 58 };
-    SetTextColor(hdc, RGB(230, 235, 242));
+    if (local_state == OV_STATE_RESPONSE) {
+        SetTextColor(hdc, RGB(130, 230, 170));
+    } else {
+        SetTextColor(hdc, RGB(230, 235, 242));
+    }
     DrawTextW(hdc, wide_buf, -1, &body_rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
 
     RECT shortcuts_rc = { rc.left + 12, rc.bottom - 34, rc.right - 12, rc.bottom - 3 };

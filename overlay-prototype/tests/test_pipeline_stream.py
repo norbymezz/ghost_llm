@@ -11,18 +11,6 @@ from orchestrator.bridge import OvState
 from orchestrator.pipeline import OverlayPipeline
 
 
-class FakeAudioCapture:
-    def stop(self):
-        return b"fake-wav"
-
-
-class FakeSTT:
-    def transcribe(self, audio_bytes, language="auto"):
-        assert audio_bytes == b"fake-wav"
-        assert language == "auto"
-        return "Pregunta de prueba"
-
-
 class FakeLLM:
     def generate_stream(self, prompt, system_context=None):
         assert prompt == "Pregunta de prueba"
@@ -40,19 +28,18 @@ class FakeBridge:
         self.updates.append((text, state))
 
 
-def test_audio_job_updates_overlay_progressively():
-    pipeline = OverlayPipeline(
-        audio_capture=FakeAudioCapture(),
-        stt_client=FakeSTT(),
-        llm_client=FakeLLM(),
-    )
+def test_transcription_worker_updates_overlay_progressively():
+    pipeline = OverlayPipeline(llm_client=FakeLLM())
     bridge = FakeBridge()
 
-    pipeline._run_audio_job(bridge)
+    pipeline._utterance_queue.put("Pregunta de prueba")
+    pipeline._utterance_queue.put(None)
+
+    pipeline._run_transcription_worker(bridge)
 
     assert bridge.updates == [
-        ("Hola", OvState.STREAMING),
-        ("Hola mundo", OvState.STREAMING),
-        ("Hola mundo!", OvState.STREAMING),
-        ("Hola mundo!", OvState.IDLE),
+        ("Hola", OvState.RESPONSE),
+        ("Hola mundo", OvState.RESPONSE),
+        ("Hola mundo!", OvState.RESPONSE),
+        ("Hola mundo!", OvState.RESPONSE),
     ]

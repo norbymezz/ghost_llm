@@ -25,7 +25,7 @@ class SystemAudioCapture(MicrophoneCapture):
             raise RuntimeError("Could not access default speaker loopback.")
 
         super().__init__(
-            samplerate,
-            block_frames,
+            samplerate=samplerate,
+            block_frames=block_frames,
             microphone=loopback,
         )

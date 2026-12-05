@@ -15,7 +15,7 @@ from orchestrator.bridge import (
 )
 
 from orchestrator.audio.base import AudioCapture
-from orchestrator.stt.base import SpeechToTextClient
+from orchestrator.stt.gemini_live import GeminiLiveSpeechToTextClient
 from orchestrator.capture_types import CaptureFrame, FrameOcrEngine, OcrResult
 from orchestrator.llm.base import ApiLlmClient
 
@@ -137,7 +137,7 @@ class OverlayPipeline:
         on_capture: CaptureHandler | None = None,
         ocr_engine: FrameOcrEngine | None = None,
         audio_capture: AudioCapture | None = None,
-        stt_client: SpeechToTextClient | None = None,
+        stt_client: GeminiLiveSpeechToTextClient | None = None,
         llm_client: ApiLlmClient | None = None,
     ) -> None:
         self.overlay_cfg = overlay_cfg or OverlayConfig(
@@ -170,6 +170,10 @@ class OverlayPipeline:
         self._audio_recording = False
         self._audio_lock = threading.Lock()
         self._audio_worker: threading.Thread | None = None
+        self._utterance_queue: queue.Queue[str | None] = queue.Queue(maxsize=5)
+        self._transcription_worker: threading.Thread | None = None
+        self._llm_busy = threading.Event()
+        self._utterance_lock = threading.Lock()
 
         required_bytes = self.cfg.capture_width * self.cfg.capture_height * 4
         self._capture_buf = bytearray(required_bytes)
@@ -291,83 +295,156 @@ class OverlayPipeline:
             with self._busy_lock:
                 self._busy = False
 
-    def _run_audio_job(self, bridge: OverlayBridge) -> None:
+    def _on_partial_transcription(
+        self,
+        bridge: OverlayBridge,
+        text: str,
+    ) -> None:
+        if self._stop_event.is_set() or not text:
+            return
+
+        with self._utterance_lock:
+            if self._stop_event.is_set() or self._llm_busy.is_set():
+                return
+
+            try:
+                bridge.set_text(
+                    text,
+                    OvState.STREAMING,
+                )
+            except Exception as exc:
+                print(f"Error mostrando transcripción parcial: {exc}")
+
+    def _on_final_transcription(self, text: str) -> None:
+        if self._stop_event.is_set():
+            return
+
+        text = text.strip()
+
+        if not text:
+            return
+
+        with self._utterance_lock:
+            if self._stop_event.is_set():
+                return
+
+            try:
+                self._utterance_queue.put_nowait(text)
+                self._llm_busy.set()
+                print(f"[STT] Intervención recibida: {text}")
+            except queue.Full:
+                print("[STT] Cola llena. Se descartó una intervención.")
+
+    def _run_transcription_worker(
+        self,
+        bridge: OverlayBridge,
+    ) -> None:
+        while True:
+            transcription = self._utterance_queue.get()
+
+            try:
+                if transcription is None:
+                    break
+
+                if self._stop_event.is_set():
+                    continue
+
+                try:
+                    chunks: list[str] = []
+
+                    for fragment in self.llm_client.generate_stream(
+                        transcription,
+                        system_context=self.cfg.system_context,
+                    ):
+                        if self._stop_event.is_set():
+                            break
+
+                        if not fragment:
+                            continue
+
+                        chunks.append(fragment)
+                        bridge.set_text(
+                            "".join(chunks),
+                            OvState.RESPONSE,
+                        )
+
+                    if not self._stop_event.is_set():
+                        response = "".join(chunks).strip()
+                        bridge.set_text(
+                            response or "El modelo no devolvió texto.",
+                            OvState.RESPONSE,
+                        )
+
+                except Exception as exc:
+                    print(f"Error procesando intervención: {exc}")
+
+                    if not self._stop_event.is_set():
+                        try:
+                            bridge.set_text(
+                                f"Error LLM: {exc}",
+                                OvState.ERROR,
+                            )
+                        except Exception:
+                            pass
+
+                finally:
+                    with self._utterance_lock:
+                        if self._utterance_queue.empty():
+                            self._llm_busy.clear()
+
+            finally:
+                self._utterance_queue.task_done()
+
+    def _stop_live_audio(self) -> None:
+        errors = []
+
         try:
-            assert self.audio_capture is not None
-            assert self.stt_client is not None
-            assert self.llm_client is not None
+            if self.audio_capture is not None:
+                self.audio_capture.stop()
+        except Exception as exc:
+            errors.append(exc)
 
-            audio_bytes = self.audio_capture.stop()
+        try:
+            if self.stt_client is not None:
+                self.stt_client.stop()
+        except Exception as exc:
+            errors.append(exc)
 
-            stt_started = time.perf_counter()
-            transcription = self.stt_client.transcribe(
-                audio_bytes,
-                language="auto",
-            )
-            stt_elapsed_ms = (time.perf_counter() - stt_started) * 1000
+        if errors:
+            raise RuntimeError(
+                "Errores al detener la sesión: "
+                + "; ".join(str(error) for error in errors)
+            ) from errors[0]
 
-            if transcription.strip():
-                llm_started = time.perf_counter()
-                first_chunk_ms = None
-                chunks: list[str] = []
-
-                for fragment in self.llm_client.generate_stream(
-                    transcription,
-                    system_context=self.cfg.system_context,
-                ):
-                    if self._stop_event.is_set():
-                        break
-
-                    if not fragment:
-                        continue
-
-                    if first_chunk_ms is None:
-                        first_chunk_ms = (
-                            time.perf_counter() - llm_started
-                        ) * 1000
-
-                    chunks.append(fragment)
-                    bridge.set_text("".join(chunks), OvState.STREAMING)
-
-                llm_elapsed_ms = (
-                    time.perf_counter() - llm_started
-                ) * 1000
-
-                response = "".join(chunks)
-                text = response.strip() or "El modelo no devolvió texto."
-
-                first_chunk_info = (
-                    f"{first_chunk_ms:.1f} ms"
-                    if first_chunk_ms is not None
-                    else "sin fragmentos"
-                )
-
-                print(
-                    f"[LATENCIA] STT: {stt_elapsed_ms:.1f} ms | "
-                    f"Primer fragmento Gemini: {first_chunk_info} | "
-                    f"Gemini total: {llm_elapsed_ms:.1f} ms"
-                )
-
-            else:
-                text = "No se detectó texto."
+    def _run_audio_stop_job(self, bridge: OverlayBridge) -> None:
+        try:
+            self._stop_live_audio()
 
             if not self._stop_event.is_set():
-                bridge.set_text(text, OvState.IDLE)
+                bridge.set_text(
+                    "Escucha detenida.",
+                    OvState.IDLE,
+                )
 
         except Exception as exc:
+            print(f"Error al detener la sesión de audio: {exc}")
+
             if not self._stop_event.is_set():
                 try:
                     bridge.set_text(
-                        f"Error de audio/LLM: {exc}",
-                        OvState.IDLE,
+                        f"Error al detener el audio: {exc}",
+                        OvState.ERROR,
                     )
                 except Exception:
                     pass
+
         finally:
             with self._audio_lock:
                 self._audio_worker = None
 
+
     def _handle_hotkey(self, bridge: OverlayBridge, hotkey_id: int) -> None:
+        print(f"[HOTKEY] recibido: {hotkey_id}")
         if self._stop_event.is_set():
             return
 
@@ -395,7 +472,11 @@ class OverlayPipeline:
                 raise
 
         elif hotkey_id == OvHotkeyId.TOGGLE_AUDIO:
-            if self.audio_capture is None or self.stt_client is None:
+            if (
+                self.audio_capture is None
+                or self.stt_client is None
+                or self.llm_client is None
+            ):
                 bridge.set_text(
                     "Audio no configurado.",
                     OvState.IDLE,
@@ -407,7 +488,7 @@ class OverlayPipeline:
                     self._audio_recording = False
 
                     worker = threading.Thread(
-                        target=self._run_audio_job,
+                        target=self._run_audio_stop_job,
                         args=(bridge,),
                         daemon=True,
                     )
@@ -417,13 +498,9 @@ class OverlayPipeline:
                         worker.start()
                     except RuntimeError as exc:
                         self._audio_worker = None
-                        try:
-                            self.audio_capture.stop()
-                        except Exception:
-                            pass
                         bridge.set_text(
-                            f"No se pudo iniciar la transcripción: {exc}",
-                            OvState.IDLE,
+                            f"No se pudo detener el audio: {exc}",
+                            OvState.ERROR,
                         )
 
                 else:
@@ -432,22 +509,67 @@ class OverlayPipeline:
                         and self._audio_worker.is_alive()
                     ):
                         bridge.set_text(
-                            "Esperando la transcripción anterior...",
+                            "Esperando a que finalice la operación de audio...",
                             OvState.STREAMING,
                         )
                         return
 
-                    try:
-                        self.audio_capture.start()
-                        self._audio_recording = True
+                    if (
+                        self._transcription_worker is None
+                        or not self._transcription_worker.is_alive()
+                    ):
                         bridge.set_text(
-                            "Grabando audio... Ctrl+Alt+F7 para finalizar.",
+                            "El procesador de transcripciones no está disponible.",
+                            OvState.ERROR,
+                        )
+                        return
+
+                    try:
+                        print("[AUDIO] Iniciando Gemini por hotkey")
+                        self.stt_client.start(
+                            on_partial=lambda text: (
+                                self._on_partial_transcription(bridge, text)
+                            ),
+                            on_final=self._on_final_transcription,
+                        )
+
+                        audio_chunks_seen = 0
+
+                        def _send_audio_to_gemini(pcm: bytes) -> None:
+                            nonlocal audio_chunks_seen
+                            audio_chunks_seen += 1
+
+                            if audio_chunks_seen <= 5:
+                                print(
+                                    f"[AUDIO -> GEMINI] "
+                                    f"Bloque {audio_chunks_seen}: {len(pcm)} bytes"
+                                )
+
+                            self.stt_client.send_audio(pcm)
+
+                        self.audio_capture.start(_send_audio_to_gemini)
+
+                        self._audio_recording = True
+
+                        bridge.set_text(
+                            "Escuchando audio remoto...",
                             OvState.STREAMING,
                         )
+
                     except Exception as exc:
+                        try:
+                            self.audio_capture.stop()
+                        except Exception:
+                            pass
+
+                        try:
+                            self.stt_client.stop()
+                        except Exception:
+                            pass
+
                         bridge.set_text(
-                            f"No se pudo iniciar la grabación: {exc}",
-                            OvState.IDLE,
+                            f"No se pudo iniciar la escucha: {exc}",
+                            OvState.ERROR,
                         )
 
         elif hotkey_id == OvHotkeyId.CLEAR:
@@ -515,6 +637,13 @@ class OverlayPipeline:
             hotkey_failures = register_hotkeys(bridge, self.cfg)
 
             bridge.set_visible(self._visible)
+            if self.llm_client is not None:
+                self._transcription_worker = threading.Thread(
+                    target=self._run_transcription_worker,
+                    args=(bridge,),
+                    daemon=True,
+                )
+                self._transcription_worker.start()
             if hotkey_failures:
                 warning = "Inicio parcial: algunos atajos no están disponibles:\n" + "\n".join(
                     f"- {failure}" for failure in hotkey_failures
@@ -532,18 +661,45 @@ class OverlayPipeline:
                     self._handle_hotkey(bridge, hk_id)
             except KeyboardInterrupt:
                 self._stop_event.set()
+
             finally:
+                # 1. Impedir nuevas operaciones.
                 self._stop_event.set()
 
                 with self._audio_lock:
-                    was_recording = self._audio_recording
                     self._audio_recording = False
 
-                if was_recording and self.audio_capture is not None:
-                    try:
-                        self.audio_capture.stop()
-                    except Exception as exc:
-                        print(f"Error al detener el audio durante el cierre: {exc}")
-
-                self._wait_for_worker()
+                # 2. Esperar cualquier cierre de audio iniciado por F7.
                 self._wait_for_audio_worker()
+
+                # 3. Cerrar audio y Gemini aunque F7 siga activo.
+                try:
+                    self._stop_live_audio()
+                except Exception as exc:
+                    print(f"Error durante el cierre de audio: {exc}")
+
+                # 4. Esperar el worker de captura de pantalla.
+                self._wait_for_worker()
+
+                # 5. Descartar intervenciones pendientes.
+                with self._utterance_lock:
+                    while True:
+                        try:
+                            self._utterance_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        else:
+                            self._utterance_queue.task_done()
+
+                    self._llm_busy.clear()
+
+                # 6. Terminar el worker LLM.
+                if self._transcription_worker is not None:
+                    self._utterance_queue.put_nowait(None)
+                    self._transcription_worker.join(timeout=15)
+
+                    if self._transcription_worker.is_alive():
+                        print(
+                            "Advertencia: el worker LLM no terminó "
+                            "dentro del tiempo esperado."
+                        )

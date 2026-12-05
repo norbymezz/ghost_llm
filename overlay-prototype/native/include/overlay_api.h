@@ -34,7 +34,8 @@ typedef enum {
     OV_STATE_CAPTURING = 1,
     OV_STATE_THINKING = 2,
     OV_STATE_STREAMING = 3,
-    OV_STATE_ERROR = 4
+    OV_STATE_ERROR = 4,
+    OV_STATE_RESPONSE = 5
 } OvState;
 
 /* Identificadores de atajos globales */
