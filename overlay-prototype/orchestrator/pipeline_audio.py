@@ -174,7 +174,12 @@ def start_live_audio(pipeline, bridge: OverlayBridge) -> None:
 
     pipeline.audio_capture.start(send_audio_to_gemini)
     pipeline._audio_recording = True
-    bridge.set_status("Escuchando audio remoto...")
+    source_label = (
+        "audio remoto"
+        if pipeline.cfg.audio_source == "system"
+        else "micrófono"
+    )
+    bridge.set_status(f"Escuchando {source_label}...")
 
 
 def start_audio_stop_worker(pipeline, bridge: OverlayBridge) -> None:

@@ -5,10 +5,10 @@ from collections.abc import Callable
 import numpy as np
 import soundcard as sc
 from scipy.signal import resample_poly
-import traceback
+import logging
 
 from orchestrator.audio.base import AudioCapture
-
+logger = logging.getLogger(__name__)
 
 class MicrophoneCapture(AudioCapture):
     """Streaming microphone capture using SoundCard."""
@@ -93,10 +93,10 @@ class MicrophoneCapture(AudioCapture):
                     self._on_audio_chunk(pcm.tobytes())
 
         except Exception as error:
-            print(f"[AUDIO ERROR] Etapa: {stage}")
-            print(f"[AUDIO ERROR] Tipo: {type(error).__name__}")
-            print(f"[AUDIO ERROR] Detalle: {error}")
-            traceback.print_exc()
+            logger.exception(
+                "Falló la captura de audio. Etapa: %s",
+                stage,
+            )
             self._error = error
 
     def stop(self) -> None:

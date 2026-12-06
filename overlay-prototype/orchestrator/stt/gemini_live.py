@@ -2,12 +2,13 @@ import asyncio
 import os
 import queue
 import threading
-import traceback
+import logging
 from collections.abc import Callable
 
 from google import genai
 from google.genai import types
 
+logger = logging.getLogger(__name__)
 
 class GeminiLiveSpeechToTextClient:
     """Persistent streaming speech-to-text client using Gemini Live."""
@@ -32,6 +33,8 @@ class GeminiLiveSpeechToTextClient:
         self._stopping = False
         self._thread = None
         self._connected = threading.Event()
+        self._resume_handle: str | None = None
+        self._go_away = threading.Event()
         self._error = None
         self._on_partial = None
         self._on_final = None
@@ -64,6 +67,8 @@ class GeminiLiveSpeechToTextClient:
             self._stopping = False
         self._connected.clear()
         self._error = None
+        self._resume_handle = None
+        self._go_away.clear()
         self._on_partial = on_partial
         self._on_final = on_final
 
@@ -124,103 +129,186 @@ class GeminiLiveSpeechToTextClient:
             raise RuntimeError("Gemini Live transcription failed.") from self._error
 
     async def _run(self) -> None:
-        config = types.LiveConnectConfig(
-            input_audio_transcription=types.AudioTranscriptionConfig(
-                mode=types.AudioTranscriptionConfigMode.VERBATIM
-            ),
-            realtime_input_config=types.RealtimeInputConfig(
-                automatic_activity_detection=types.AutomaticActivityDetection(
-                    start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
-                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
-                    silence_duration_ms=1200,
-                )
-            ),
-        )
-
         try:
-            async with self._client.aio.live.connect(
-                model=self._model,
-                config=config,
-            ) as session:
-                self._connected.set()
+            pending_audio = None
 
-                sender_finished = False
+            while not self._stopping:
+                self._go_away.clear()
 
-                def report_receiver_result(task):
-                    if task.cancelled():
-                        return
-
-                    error = task.exception()
-
-                    if error is None and sender_finished:
-                        return
-
-                    if error is None:
-                        error = RuntimeError(
-                            "Gemini Live transcription stream ended unexpectedly."
+                config = types.LiveConnectConfig(
+                    input_audio_transcription=types.AudioTranscriptionConfig(
+                        mode=types.AudioTranscriptionConfigMode.VERBATIM
+                    ),
+                    realtime_input_config=types.RealtimeInputConfig(
+                        automatic_activity_detection=types.AutomaticActivityDetection(
+                            start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                            end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+                            silence_duration_ms=1200,
                         )
-
-                    self._error = error
-                    self._signal_stop()
-
-                receiver = asyncio.create_task(
-                    self._receive_transcription(session)
+                    ),
+                    session_resumption=types.SessionResumptionConfig(
+                        handle=self._resume_handle
+                    ),
                 )
-                receiver.add_done_callback(report_receiver_result)
 
                 try:
-                    while True:
-                        pcm = await asyncio.to_thread(
-                            self._audio_queue.get
+                    async with self._client.aio.live.connect(
+                        model=self._model,
+                        config=config,
+                    ) as session:
+                        self._connected.set()
+
+                        sender_finished = False
+
+                        def report_receiver_result(task):
+                            if task.cancelled():
+                                return
+
+                            error = task.exception()
+
+                            if self._go_away.is_set() and not self._stopping:
+                                if error is not None:
+                                    logger.info(
+                                        "Gemini Live: receptor finalizado "
+                                        "durante el cierre por GoAway."
+                                    )
+                                return
+
+                            if error is None and sender_finished:
+                                return
+
+                            if error is None:
+                                error = RuntimeError(
+                                    "Gemini Live transcription stream ended unexpectedly."
+                                )
+
+                            self._error = error
+                            self._signal_stop()
+
+                        receiver = asyncio.create_task(
+                            self._receive_transcription(session)
+                        )
+                        receiver.add_done_callback(report_receiver_result)
+
+                        try:
+                            while True:
+                                while True:
+                                    if self._go_away.is_set():
+                                        sender_finished = True
+                                        break
+
+                                    if pending_audio is not None:
+                                        pcm = pending_audio
+                                        break
+
+                                    try:
+                                        pcm = self._audio_queue.get_nowait()
+                                        break
+                                    except queue.Empty:
+                                        if self._error is not None:
+                                            raise RuntimeError(
+                                                "Gemini Live receiver failed."
+                                            ) from self._error
+
+                                        await asyncio.sleep(0.05)
+
+                                if self._go_away.is_set():
+                                    break
+
+                                if self._error is not None:
+                                    raise RuntimeError(
+                                        "Gemini Live receiver failed."
+                                    ) from self._error
+
+                                if pcm is None:
+                                    sender_finished = True
+                                    await session.send_realtime_input(
+                                        audio_stream_end=True
+                                    )
+                                    break
+
+                                pending_audio = pcm
+
+                                await session.send_realtime_input(
+                                    audio=types.Blob(
+                                        data=pending_audio,
+                                        mime_type="audio/pcm;rate=16000",
+                                    )
+                                )
+
+                                pending_audio = None
+
+                            if self._go_away.is_set() and not self._stopping:
+                                await receiver
+                            else:
+                                try:
+                                    await asyncio.wait_for(receiver, timeout=5)
+                                except asyncio.TimeoutError:
+                                    receiver.cancel()
+                                    await asyncio.gather(
+                                        receiver,
+                                        return_exceptions=True,
+                                    )
+
+                        finally:
+                            if not receiver.done():
+                                receiver.cancel()
+                                await asyncio.gather(
+                                    receiver,
+                                    return_exceptions=True,
+                                )
+
+                except Exception as connection_error:
+                    if self._go_away.is_set() and not self._stopping:
+                        logger.warning(
+                            "Gemini Live: conexión cerrada durante GoAway: %s",
+                            connection_error,
+                        )
+                    else:
+                        raise
+
+                if self._stopping:
+                    break
+
+                if self._go_away.is_set():
+                    if not self._resume_handle:
+                        raise RuntimeError(
+                            "Gemini Live received GoAway without a valid "
+                            "session resumption handle."
                         )
 
-                        if self._error is not None:
-                            raise RuntimeError(
-                                "Gemini Live receiver failed."
-                            ) from self._error
+                    logger.info(
+                        "Gemini Live: reconectando con la sesión anterior."
+                    )
+                    continue
 
-                        if pcm is None:
-                            sender_finished = True
-                            await session.send_realtime_input(
-                                audio_stream_end=True
-                            )
-                            break
-
-                        await session.send_realtime_input(
-                            audio=types.Blob(
-                                data=pcm,
-                                mime_type="audio/pcm;rate=16000",
-                            )
-                        )
-
-                    try:
-                        await asyncio.wait_for(receiver, timeout=5)
-                    except asyncio.TimeoutError:
-                        receiver.cancel()
-                        await asyncio.gather(
-                            receiver,
-                            return_exceptions=True,
-                        )
-
-                finally:
-                    if not receiver.done():
-                        receiver.cancel()
-                        await asyncio.gather(
-                            receiver,
-                            return_exceptions=True,
-                        )
+                break
 
         except Exception as error:
-            print("[GEMINI ERROR] Falló la sesión Live")
-            print(f"[GEMINI ERROR] Tipo: {type(error).__name__}")
-            print(f"[GEMINI ERROR] Detalle: {error}")
-            traceback.print_exc()
+            logger.exception("Falló la sesión Gemini Live")
 
             self._error = error
             self._connected.set()
 
     async def _receive_transcription(self, session) -> None:
         async for message in session.receive():
+            resumption_update = message.session_resumption_update
+
+            if resumption_update is not None:
+                if resumption_update.resumable and resumption_update.new_handle:
+                    self._resume_handle = resumption_update.new_handle
+                    logger.info("Gemini Live: identificador de reanudación actualizado.")
+                elif not resumption_update.resumable:
+                    self._resume_handle = None
+                    logger.warning("Gemini Live: la sesión ya no admite reanudación.")
+            go_away = message.go_away
+
+            if go_away is not None:
+                logger.warning(
+                    "Gemini Live: GoAway recibido. Tiempo restante: %s",
+                    go_away.time_left,
+                )
+                self._go_away.set()
             print("[GEMINI RECEIVE] llegó un mensaje")
             content = message.server_content
 

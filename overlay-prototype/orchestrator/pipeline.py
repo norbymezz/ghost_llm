@@ -102,6 +102,7 @@ class PipelineConfig:
     )
 
     poll_timeout_s: float = 0.05
+    audio_source: str = "system"
 
 
 class OverlayPipeline:
