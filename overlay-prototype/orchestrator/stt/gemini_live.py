@@ -29,6 +29,7 @@ class GeminiLiveSpeechToTextClient:
         )
         self._model = model
         self._audio_queue = queue.Queue(maxsize=5)
+        self._dropped_audio_chunks = 0
         self._audio_queue_lock = threading.Lock()
         self._stopping = False
         self._thread = None
@@ -109,6 +110,17 @@ class GeminiLiveSpeechToTextClient:
                 except queue.Empty:
                     pass
 
+                self._dropped_audio_chunks += 1
+
+                if (
+                    self._dropped_audio_chunks == 1
+                    or self._dropped_audio_chunks % 10 == 0
+                ):
+                    logger.warning(
+                        "Gemini Live: se descartaron %d bloques de audio.",
+                        self._dropped_audio_chunks,
+                    )
+
                 self._audio_queue.put_nowait(pcm)
 
     def stop(self) -> None:
@@ -143,7 +155,7 @@ class GeminiLiveSpeechToTextClient:
                         automatic_activity_detection=types.AutomaticActivityDetection(
                             start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
                             end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
-                            silence_duration_ms=1200,
+                            silence_duration_ms=1500,
                         )
                     ),
                     session_resumption=types.SessionResumptionConfig(

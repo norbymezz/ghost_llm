@@ -3,3 +3,4 @@ Pillow==13.0.0
 numpy==2.5.5
 pytesseract==0.3.13
 SoundCard==0.4.6
+webrtcvad-wheels==2.0.14.post1
