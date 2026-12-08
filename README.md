@@ -28,6 +28,12 @@ El proyecto incorpora una integración funcional experimental con Google Gemini.
 
 ![GhostLLM overlay](docs/images/overlay.png)
 
+El overlay permite configurar el comportamiento de los clics mediante la opción **Click-through overlay**, disponible en la ventana de configuración:
+
+- **Activada:** los clics atraviesan el overlay y llegan a las ventanas que están detrás.
+- **Desactivada:** el overlay recibe los clics normalmente.
+- La opción está desactivada por defecto y su preferencia se conserva entre ejecuciones.
+
 ## Atajos de teclado
 
 Todos los atajos utilizan `Ctrl+Alt`, salvo la combinación de salida.
