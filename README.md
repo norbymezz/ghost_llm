@@ -114,13 +114,74 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Commit de referencia: `f8c482f` — `Add screen capture pipeline and PNG diagnostics`.
 - Integración funcional del pipeline de audio: captura desde micrófono o loopback del sistema, transcripción con Gemini STT, procesamiento con Gemini LLM y respuesta en el overlay.
 
+
 ## Compilación y distribución
 
-La aplicación se distribuye como ejecutable de Windows mediante PyInstaller (`onedir`) y un instalador generado con Inno Setup.
+La aplicación se distribuye para Windows mediante PyInstaller (`onedir`) e Inno Setup 7.
 
-- `GhostLLM.spec`: define el empaquetado de Python, la DLL nativa y los archivos de Tesseract OCR.
-- `GhostLLM.iss`: define el instalador, los accesos directos y la instalación del runtime de Microsoft Visual C++.
-- `dist/GhostLLM/`: contiene los archivos de la aplicación empaquetada.
+### Requisitos
+
+Para generar la distribución (`-SkipInstaller`):
+
+- Python y las dependencias del proyecto.
+- Visual Studio 2022 Build Tools, con compilador C++ y Windows SDK.
+- CMake, incluido en Visual Studio o disponible en el `PATH`.
+- Tesseract OCR instalado localmente.
+
+Además, para generar el instalador:
+
+- Inno Setup 7.
+- Archivo instalador redistribuible de Microsoft Visual C++ (`vc_redist.x64.exe`).
+
+### Preparación del entorno
+
+Con el entorno virtual activado, instalar las dependencias de desarrollo:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+```
+
+`requirements.txt` contiene las dependencias de ejecución. `requirements-dev.txt` agrega las herramientas de pruebas y empaquetado, incluyendo pytest y PyInstaller.
+
+### Generación de la distribución
+
+Desde la raíz del repositorio:
+
+```powershell
+.\build-installer.ps1 -SkipInstaller
+```
+
+Este comando compila la DLL nativa y genera la distribución PyInstaller en `dist/GhostLLM/`, sin ejecutar Inno Setup ni requerir Inno Setup o el redistribuible de Visual C++.
+
+Para generar también el instalador:
+
+```powershell
+.\build-installer.ps1
+```
+
+El resultado es:
+
+```text
+installer/GhostLLM-Setup.exe
+```
+
+**Importante:** la generación completa reemplaza el instalador existente.
+
+### Pruebas
+
+Desde la raíz del repositorio:
+
+```powershell
+python -m pytest -q
+```
+
+### Archivos principales
+
+- `overlay-prototype/native/build.ps1`: compila la DLL nativa.
+- `GhostLLM.spec`: configura el empaquetado de Python, la DLL y Tesseract OCR.
+- `GhostLLM.iss`: configura el instalador y sus accesos directos.
+- `build-installer.ps1`: coordina el proceso completo de construcción y empaquetado.
+- `dist/GhostLLM/`: distribución generada.
 - `installer/GhostLLM-Setup.exe`: instalador generado.
 
-La compilación requiere Python con las dependencias del proyecto, CMake y MSVC para la DLL nativa, Tesseract OCR instalado localmente y Inno Setup 7 para generar el instalador.
+Si las herramientas o dependencias están instaladas en ubicaciones no detectadas automáticamente, pueden configurarse mediante las variables de entorno `GHOSTLLM_TESSERACT_DIR`, `GHOSTLLM_VCREDIST` e `INNO_SETUP_COMPILER`.

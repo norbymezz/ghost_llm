@@ -287,14 +287,7 @@ Requiere CMake y un compilador C compatible con Windows.
 
 ## Empaquetado e instalación
 
-La distribución para Windows utiliza PyInstaller en modo `onedir` e Inno Setup para generar un instalador.
-
-- `GhostLLM.spec`: configura el ejecutable, incorpora la DLL nativa y empaqueta Tesseract OCR.
-- `GhostLLM.iss`: define el instalador, los accesos directos y la instalación del runtime de Microsoft Visual C++.
-- `dist/GhostLLM/`: contiene la aplicación empaquetada.
-- `installer/GhostLLM-Setup.exe`: instalador generado.
-
-Para generar el instalador se requiere PyInstaller, Inno Setup 7 y el runtime redistribuible de Visual C++ disponible en el entorno de compilación.
+El procedimiento completo de preparación, compilación y generación del instalador está documentado en el [README principal](../README.md), en la sección de compilación y distribución.
 
 ## Ejecución
 

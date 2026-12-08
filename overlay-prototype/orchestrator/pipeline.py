@@ -102,6 +102,10 @@ class PipelineConfig:
     )
 
     poll_timeout_s: float = 0.05
+    audio_source: str = "system"
+    vad_silence_duration_ms: int = 1500
+    vad_aggressiveness: int = 2
+    transcription_grace_ms: int = 1000
 
 
 class OverlayPipeline:
@@ -149,6 +153,13 @@ class OverlayPipeline:
         self._transcription_worker: threading.Thread | None = None
         self._llm_busy = threading.Event()
         self._utterance_lock = threading.Lock()
+        self._pending_transcript_parts: list[str] = []
+        self._vad = None
+        self._vad_pcm_buffer = bytearray()
+        self._vad_silence_ms = 0
+        self._vad_speech_seen = False
+        self._vad_flush_timer: threading.Timer | None = None
+        self._vad_flush_token = None
 
         required_bytes = self.cfg.capture_width * self.cfg.capture_height * 4
         self._capture_buf = bytearray(required_bytes)

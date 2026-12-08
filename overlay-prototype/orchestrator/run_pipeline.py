@@ -17,8 +17,11 @@ from orchestrator.llm.gemini import GeminiClient
 from orchestrator.config_window import show_config_window
 from orchestrator.session_context import build_system_context
 from orchestrator.session_storage import DEBUG_CAPTURES_DIR
+from orchestrator.logging_config import setup_logging
 
 def main() -> None:
+    log_file = setup_logging()
+    print(f"Log persistente: {log_file}")
     options = show_config_window()
 
     if options is None:
@@ -41,6 +44,7 @@ def main() -> None:
         capture_width=640,
         capture_height=360,
         system_context=system_context,
+        audio_source=options.audio_source,
     )
     ocr_engine = TesseractOcrEngine(
         lang="eng",

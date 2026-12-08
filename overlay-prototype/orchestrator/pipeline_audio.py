@@ -2,8 +2,149 @@ from __future__ import annotations
 
 import queue
 import threading
+import logging
+import webrtcvad
+import time
 
 from orchestrator.bridge import OverlayBridge, OvState
+
+logger = logging.getLogger(__name__)
+
+def _trace_vad(pipeline, event: str, **details) -> None:
+    timer_active = pipeline._vad_flush_timer is not None
+
+    print(
+        f"[VAD-TRACE] t={time.monotonic():.3f} "
+        f"thread={threading.current_thread().name} "
+        f"event={event} "
+        f"silence_ms={pipeline._vad_silence_ms} "
+        f"speech_seen={pipeline._vad_speech_seen} "
+        f"timer_active={timer_active} "
+        f"pending_parts={len(pipeline._pending_transcript_parts)} "
+        f"details={details!r}",
+        flush=True,
+    )
+
+def _schedule_transcription_flush_locked(pipeline) -> None:
+    """Programa el envío y asigna una identidad al temporizador."""
+    if pipeline._vad_flush_timer is not None:
+        pipeline._vad_flush_timer.cancel()
+
+    token = object()
+    pipeline._vad_flush_token = token
+
+    delay = pipeline.cfg.transcription_grace_ms / 1000
+
+    timer = threading.Timer(
+        delay,
+        _flush_pending_transcription,
+        args=(pipeline, token),
+    )
+    timer.daemon = True
+    pipeline._vad_flush_timer = timer
+    timer.start()
+    _trace_vad(
+        pipeline,
+        "FLUSH_SCHEDULED",
+        delay_ms=pipeline.cfg.transcription_grace_ms,
+        token=id(token),
+    )
+
+
+def _flush_pending_transcription(pipeline, token=None) -> None:
+    """Encola una intervención si el temporizador sigue vigente."""
+    with pipeline._utterance_lock:
+        _trace_vad(
+            pipeline,
+            "FLUSH_CALLBACK",
+            token=id(token) if token is not None else None,
+            token_valid=(
+                token is None or token is pipeline._vad_flush_token
+            ),
+        )
+        if token is not None and token is not pipeline._vad_flush_token:
+            return
+
+        pipeline._vad_flush_token = None
+
+        if pipeline._vad_flush_timer is not None:
+            pipeline._vad_flush_timer.cancel()
+            pipeline._vad_flush_timer = None
+
+        if pipeline._stop_event.is_set():
+            return
+
+        if not pipeline._pending_transcript_parts:
+            return
+
+        text = " ".join(pipeline._pending_transcript_parts).strip()
+
+        if not text:
+            pipeline._pending_transcript_parts.clear()
+            return
+
+        try:
+            pipeline._utterance_queue.put_nowait(text)
+            _trace_vad(
+                pipeline,
+                "FLUSH_ENQUEUED",
+                chars=len(text),
+                text=text,
+            )
+            pipeline._pending_transcript_parts.clear()
+            pipeline._llm_busy.set()
+
+            pipeline._vad_speech_seen = False
+            pipeline._vad_silence_ms = 0
+
+            print(f"[STT] Intervención completa: {text}")
+
+        except queue.Full:
+            print("[STT] Cola llena. Se reintentará el envío.")
+            _schedule_transcription_flush_locked(pipeline)
+
+def _process_vad_audio(pipeline, pcm: bytes) -> None:
+    """Analiza PCM mono, int16, 16 kHz en fragmentos de 10 ms."""
+    frame_bytes = 320  # 160 muestras × 2 bytes
+    frame_duration_ms = 10
+
+    with pipeline._utterance_lock:
+        pipeline._vad_pcm_buffer.extend(pcm)
+
+        while len(pipeline._vad_pcm_buffer) >= frame_bytes:
+            frame = bytes(pipeline._vad_pcm_buffer[:frame_bytes])
+            del pipeline._vad_pcm_buffer[:frame_bytes]
+
+            speech = pipeline._vad.is_speech(frame, 16000)
+
+            if speech:
+                pipeline._vad_speech_seen = True
+                pipeline._vad_silence_ms = 0
+
+                if pipeline._vad_flush_timer is not None:
+                    _trace_vad(pipeline, "FLUSH_CANCELLED_BY_SPEECH")
+                    pipeline._vad_flush_timer.cancel()
+                    pipeline._vad_flush_timer = None
+                    pipeline._vad_flush_token = None
+
+                continue
+
+            if not pipeline._vad_speech_seen:
+                continue
+
+            pipeline._vad_silence_ms += frame_duration_ms
+
+            if (
+                pipeline._vad_silence_ms
+                >= pipeline.cfg.vad_silence_duration_ms
+                and pipeline._vad_flush_timer is None
+            ):
+                _trace_vad(pipeline, "VAD_SILENCE_THRESHOLD_REACHED")
+                print(
+                    "[VAD] Silencio detectado: "
+                    f"{pipeline._vad_silence_ms} ms"
+                )
+                _schedule_transcription_flush_locked(pipeline)
 
 
 def on_partial_transcription(
@@ -11,15 +152,26 @@ def on_partial_transcription(
     bridge: OverlayBridge,
     text: str,
 ) -> None:
-    if pipeline._stop_event.is_set() or not text:
+    if pipeline._stop_event.is_set():
         return
 
     with pipeline._utterance_lock:
         if pipeline._stop_event.is_set() or pipeline._llm_busy.is_set():
             return
 
+        visible_parts = [
+            *pipeline._pending_transcript_parts,
+            text.strip(),
+        ]
+        accumulated = " ".join(
+            part for part in visible_parts if part
+        ).strip()
+
+        if not accumulated:
+            return
+
         try:
-            bridge.set_text(text, OvState.STREAMING)
+            bridge.set_text(accumulated, OvState.STREAMING)
         except Exception as exc:
             print(f"Error mostrando transcripción parcial: {exc}")
 
@@ -29,20 +181,30 @@ def on_final_transcription(pipeline, text: str) -> None:
         return
 
     text = text.strip()
-
     if not text:
         return
+
+    logger.info("STT final recibido (%d caracteres): %r", len(text), text)
 
     with pipeline._utterance_lock:
         if pipeline._stop_event.is_set():
             return
 
-        try:
-            pipeline._utterance_queue.put_nowait(text)
-            pipeline._llm_busy.set()
-            print(f"[STT] Intervención recibida: {text}")
-        except queue.Full:
-            print("[STT] Cola llena. Se descartó una intervención.")
+        pipeline._pending_transcript_parts.append(text)
+        _trace_vad(
+            pipeline,
+            "GEMINI_FINAL_RECEIVED",
+            chars=len(text),
+            text=text,
+        )
+        print(f"[STT] Fragmento final acumulado: {text}")
+
+        if (
+            pipeline._vad_silence_ms
+            >= pipeline.cfg.vad_silence_duration_ms
+            and pipeline._vad_flush_timer is None
+        ):
+            _schedule_transcription_flush_locked(pipeline)
 
 
 def run_transcription_worker(
@@ -118,6 +280,8 @@ def stop_live_audio(pipeline) -> None:
     except Exception as exc:
         errors.append(exc)
 
+    _flush_pending_transcription(pipeline)
+
     if errors:
         raise RuntimeError(
             "Errores al detener la sesión: "
@@ -151,6 +315,18 @@ def run_audio_stop_job(
 
 def start_live_audio(pipeline, bridge: OverlayBridge) -> None:
     print("[AUDIO] Iniciando Gemini por hotkey")
+    with pipeline._utterance_lock:
+        if pipeline._vad_flush_timer is not None:
+            pipeline._vad_flush_timer.cancel()
+
+        pipeline._vad_flush_timer = None
+        pipeline._vad_flush_token = None
+        pipeline._pending_transcript_parts.clear()
+
+        pipeline._vad = webrtcvad.Vad(pipeline.cfg.vad_aggressiveness)
+        pipeline._vad_pcm_buffer.clear()
+        pipeline._vad_silence_ms = 0
+        pipeline._vad_speech_seen = False
     pipeline.stt_client.start(
         on_partial=lambda text: on_partial_transcription(
             pipeline, bridge, text
@@ -170,11 +346,17 @@ def start_live_audio(pipeline, bridge: OverlayBridge) -> None:
                 f"Bloque {audio_chunks_seen}: {len(pcm)} bytes"
             )
 
+        _process_vad_audio(pipeline, pcm)
         pipeline.stt_client.send_audio(pcm)
 
     pipeline.audio_capture.start(send_audio_to_gemini)
     pipeline._audio_recording = True
-    bridge.set_status("Escuchando audio remoto...")
+    source_label = (
+        "audio remoto"
+        if pipeline.cfg.audio_source == "system"
+        else "micrófono"
+    )
+    bridge.set_status(f"Escuchando {source_label}...")
 
 
 def start_audio_stop_worker(pipeline, bridge: OverlayBridge) -> None:

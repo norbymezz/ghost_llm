@@ -5,9 +5,10 @@ from collections.abc import Callable
 import numpy as np
 import soundcard as sc
 from scipy.signal import resample_poly
+import logging
 
 from orchestrator.audio.base import AudioCapture
-
+logger = logging.getLogger(__name__)
 
 class MicrophoneCapture(AudioCapture):
     """Streaming microphone capture using SoundCard."""
@@ -54,6 +55,8 @@ class MicrophoneCapture(AudioCapture):
             self._thread.start()
 
     def _record(self) -> None:
+        stage = "opening_recorder"
+
         try:
             with self._microphone.recorder(
                 samplerate=self._samplerate,
@@ -61,12 +64,15 @@ class MicrophoneCapture(AudioCapture):
             ) as recorder:
 
                 while not self._stop_event.is_set():
+                    stage = "recording"
                     audio = recorder.record(
                         numframes=self._block_frames
                     )
 
                     if len(audio) == 0:
                         continue
+
+                    stage = "processing_audio"
 
                     # Estéreo -> mono
                     mono = audio.mean(axis=1)
@@ -83,9 +89,14 @@ class MicrophoneCapture(AudioCapture):
                         np.clip(resampled, -1.0, 1.0) * 32767
                     ).astype(np.int16)
 
+                    stage = "sending_audio_to_callback"
                     self._on_audio_chunk(pcm.tobytes())
 
         except Exception as error:
+            logger.exception(
+                "Falló la captura de audio. Etapa: %s",
+                stage,
+            )
             self._error = error
 
     def stop(self) -> None:

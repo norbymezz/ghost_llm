@@ -1,6 +1,10 @@
 #define MyAppName "GhostLLM"
 #define MyAppVersion "1.0.0"
 
+#ifndef VCREDIST
+  #define VCREDIST "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\v143\vc_redist.x64.exe"
+#endif
+
 [Setup]
 AppId={{A7C31F82-9D45-4E6B-B8A2-6C1F73D90E54}
 AppName={#MyAppName}
@@ -23,7 +27,7 @@ Name: "desktopicon"; Description: "Crear acceso directo en el escritorio"; Group
 
 [Files]
 Source: "dist\GhostLLM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\v143\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "{#VCREDIST}"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{autoprograms}\GhostLLM"; Filename: "{app}\GhostLLM.exe"
