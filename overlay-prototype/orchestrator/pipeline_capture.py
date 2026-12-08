@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import queue
 from typing import TYPE_CHECKING
 
 from orchestrator.bridge import OverlayBridge, OvState
@@ -14,8 +15,7 @@ def run_capture_job(
     pipeline: OverlayPipeline,
     bridge: OverlayBridge,
 ) -> None:
-    w = pipeline.cfg.capture_width
-    h = pipeline.cfg.capture_height
+    x, y, w, h = pipeline._get_overlay_geometry()
     required = w * h * 4
 
     if len(pipeline._capture_buf) < required:
@@ -26,8 +26,8 @@ def run_capture_job(
             return
 
         bridge.set_status(
-            f"Capturando región ({pipeline.cfg.capture_x}, "
-            f"{pipeline.cfg.capture_y}, {w}x{h})...",
+            f"Capturando región ({x}, "
+            f"{y}, {w}x{h})...",
         )
 
         if pipeline._stop_event.is_set():
@@ -35,8 +35,8 @@ def run_capture_job(
 
         t0 = time.perf_counter()
         written = bridge.capture_region(
-            pipeline.cfg.capture_x,
-            pipeline.cfg.capture_y,
+            x,
+            y,
             w,
             h,
             pipeline._capture_buf,
@@ -51,8 +51,8 @@ def run_capture_job(
 
         if pipeline.ocr_engine is not None:
             frame = CaptureFrame(
-                x=pipeline.cfg.capture_x,
-                y=pipeline.cfg.capture_y,
+                x=x,
+                y=y,
                 width=w,
                 height=h,
                 buffer=bytes(
@@ -67,8 +67,8 @@ def run_capture_job(
 
         if pipeline.on_capture is not None:
             pipeline.on_capture(
-                pipeline.cfg.capture_x,
-                pipeline.cfg.capture_y,
+                x,
+                y,
                 w,
                 h,
                 pipeline._capture_buf,
@@ -81,6 +81,7 @@ def run_capture_job(
         if pipeline.ocr_engine is not None:
             assert frame is not None
             ocr_result: OcrResult = pipeline.ocr_engine.recognize(frame)
+            print("[OCR DEBUG]", repr(ocr_result.text))
 
             if pipeline._stop_event.is_set():
                 return
@@ -91,7 +92,13 @@ def run_capture_job(
                 bridge.set_status("OCR: sin texto detectado.")
             else:
                 bridge.set_text(ocr_result.text, OvState.IDLE)
-
+                if pipeline.llm_client is not None:
+                    try:
+                        pipeline._ocr_queue.put_nowait(ocr_result.text)
+                    except queue.Full:
+                        bridge.set_status(
+                            "Cola OCR llena. No se pudo enviar la consulta."
+                        )
             return
 
         bridge.set_status(

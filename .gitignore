@@ -11,6 +11,10 @@ overlay-prototype/native/build/
 # Diagnostic captures
 debug_captures/
 
+# Local OCR experiments
+/ocr_character_comparison.png
+/ocr_python_text_test.py
+
 # Python virtual environment
 .venv/
 
