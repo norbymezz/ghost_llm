@@ -67,53 +67,9 @@ try {
 
     Write-Host "Tesseract: $tesseractDir"
 
-    # Redistribuible de Visual C++.
-    $vcRedist = Find-FirstExistingFile @(
-        $env:GHOSTLLM_VCREDIST,
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\v143\vc_redist.x64.exe",
-        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\v143\vc_redist.x64.exe"
-    )
-
-    if (-not $vcRedist) {
-        $redistRoots = @(
-            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC",
-            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC"
-        )
-
-        foreach ($directory in $redistRoots) {
-            if (Test-Path $directory) {
-                $vcRedist = Get-ChildItem $directory -Filter vc_redist.x64.exe -Recurse |
-                    Select-Object -First 1 -ExpandProperty FullName
-                if ($vcRedist) { break }
-            }
-        }
-    }
-
-    if (-not $vcRedist) {
-        throw "No se encontró vc_redist.x64.exe. Configurá GHOSTLLM_VCREDIST."
-    }
-
-    Write-Host "VC++ Redistributable: $vcRedist"
-
-    # Inno Setup.
-    $iscc = Find-FirstExistingFile @(
-        $env:INNO_SETUP_COMPILER,
-        (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
-        "D:\Inno Setup 7\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
-        "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
-    )
-
-    if (-not $iscc) {
-        throw "No se encontró ISCC.exe. Instalá Inno Setup 7 o configurá INNO_SETUP_COMPILER."
-    }
-
-    Write-Host "Inno Setup: $iscc"
-
-    # Validar archivos del proyecto.
+    # Validar archivos necesarios para cualquier distribución.
     $requiredFiles = @(
         ".\GhostLLM.spec",
-        ".\GhostLLM.iss",
         ".\assets\GhostLLM.ico",
         ".\overlay-prototype\native\build.ps1"
     )
@@ -122,6 +78,56 @@ try {
         if (-not (Test-Path $file -PathType Leaf)) {
             throw "Falta un archivo requerido: $file"
         }
+    }
+
+    # Dependencias exclusivas de la generación del instalador.
+    if (-not $SkipInstaller) {
+        if (-not (Test-Path ".\GhostLLM.iss" -PathType Leaf)) {
+            throw "Falta un archivo requerido: .\GhostLLM.iss"
+        }
+
+        # Redistribuible de Visual C++.
+        $vcRedist = Find-FirstExistingFile @(
+            $env:GHOSTLLM_VCREDIST,
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\v143\vc_redist.x64.exe",
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\v143\vc_redist.x64.exe"
+        )
+
+        if (-not $vcRedist) {
+            $redistRoots = @(
+                "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC",
+                "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC"
+            )
+
+            foreach ($directory in $redistRoots) {
+                if (Test-Path $directory) {
+                    $vcRedist = Get-ChildItem $directory -Filter vc_redist.x64.exe -Recurse |
+                        Select-Object -First 1 -ExpandProperty FullName
+                    if ($vcRedist) { break }
+                }
+            }
+        }
+
+        if (-not $vcRedist) {
+            throw "No se encontró vc_redist.x64.exe. Configurá GHOSTLLM_VCREDIST."
+        }
+
+        Write-Host "VC++ Redistributable: $vcRedist"
+
+        # Inno Setup.
+        $iscc = Find-FirstExistingFile @(
+            $env:INNO_SETUP_COMPILER,
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source,
+            "D:\Inno Setup 7\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
+        )
+
+        if (-not $iscc) {
+            throw "No se encontró ISCC.exe. Instalá Inno Setup 7 o configurá INNO_SETUP_COMPILER."
+        }
+
+        Write-Host "Inno Setup: $iscc"
     }
 
     # Compilar DLL nativa.

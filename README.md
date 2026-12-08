@@ -121,12 +121,17 @@ La aplicación se distribuye para Windows mediante PyInstaller (`onedir`) e Inno
 
 ### Requisitos
 
+Para generar la distribución (`-SkipInstaller`):
+
 - Python y las dependencias del proyecto.
 - Visual Studio 2022 Build Tools, con compilador C++ y Windows SDK.
 - CMake, incluido en Visual Studio o disponible en el `PATH`.
 - Tesseract OCR instalado localmente.
-- Inno Setup 7 para generar el instalador.
-- Runtime redistribuible de Microsoft Visual C++.
+
+Además, para generar el instalador:
+
+- Inno Setup 7.
+- Archivo instalador redistribuible de Microsoft Visual C++ (`vc_redist.x64.exe`).
 
 ### Preparación del entorno
 
@@ -146,7 +151,7 @@ Desde la raíz del repositorio:
 .\build-installer.ps1 -SkipInstaller
 ```
 
-Este comando compila la DLL nativa y genera la distribución PyInstaller en `dist/GhostLLM/`, sin ejecutar Inno Setup.
+Este comando compila la DLL nativa y genera la distribución PyInstaller en `dist/GhostLLM/`, sin ejecutar Inno Setup ni requerir Inno Setup o el redistribuible de Visual C++.
 
 Para generar también el instalador:
 
