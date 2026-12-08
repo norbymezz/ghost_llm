@@ -1,9 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
 from pathlib import Path
 
 ROOT = Path(SPECPATH)
-TESSERACT_DIR = Path(r"C:\Program Files\Tesseract-OCR")
+
+TESSERACT_DIR = Path(
+    os.environ.get(
+        "GHOSTLLM_TESSERACT_DIR",
+        r"C:\Program Files\Tesseract-OCR"
+    )
+)
+
+if not TESSERACT_DIR.is_dir():
+    raise FileNotFoundError(
+        f"No se encontró el directorio de Tesseract: {TESSERACT_DIR}"
+    )
 
 a = Analysis(
     [str(ROOT / 'overlay-prototype/orchestrator/run_pipeline.py')],
