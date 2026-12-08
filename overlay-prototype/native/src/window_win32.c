@@ -311,6 +311,14 @@ static DWORD WINAPI overlay_thread_main(LPVOID param) {
         return 1;
     }
 
+    if (g_ov.cfg.click_through) {
+        if (!SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)) {
+            DestroyWindow(hwnd);
+            SetEvent(g_ov.ready_event);
+            return 1;
+        }
+    }
+
     if (g_ov.cfg.exclude_from_capture) {
         SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }

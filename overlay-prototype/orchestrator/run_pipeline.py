@@ -36,7 +36,7 @@ def main() -> None:
         height=240,
         exclude_from_capture=True,
         topmost=True,
-        click_through=False,
+        click_through=options.click_through,
     )
     pipeline_cfg = PipelineConfig(
         capture_x=0,

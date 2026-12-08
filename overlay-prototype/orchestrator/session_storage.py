@@ -24,6 +24,7 @@ DEFAULT_PREFERENCES = {
     "audio_source": "system",
     "strict_personal_background": False,
     "empty_system_context": False,
+    "click_through": False,
 }
 
 CONTEXT_TEMPLATE = (

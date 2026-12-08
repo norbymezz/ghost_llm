@@ -21,6 +21,7 @@ class SessionOptions:
     audio_source: str
     strict_personal_background: bool
     empty_system_context: bool
+    click_through: bool
 
 def show_config_window() -> SessionOptions | None:
     root = tk.Tk()
@@ -158,13 +159,30 @@ def show_config_window() -> SessionOptions | None:
         variable=empty_system_context,
     ).grid(row=6, column=1, sticky="w", pady=6)
 
+    # Click-through overlay
+    click_through = tk.BooleanVar(
+        value=preferences["click_through"]
+    )
+
+    ttk.Checkbutton(
+        frame,
+        text="Click-through overlay",
+        variable=click_through,
+    ).grid(row=7, column=1, sticky="w", pady=6)
+
+    add_description(
+        "When enabled, mouse clicks pass through the overlay "
+        "to the windows underneath.",
+        7,
+    )
+
     # API key
     ttk.Label(frame, text="Gemini API key").grid(
-        row=7, column=0, sticky="w"
+        row=8, column=0, sticky="w"
     )
 
     api_key = ttk.Entry(frame, width=30, show="*")
-    api_key.grid(row=7, column=1, sticky="w", pady=6)
+    api_key.grid(row=8, column=1, sticky="w", pady=6)
     try:
         saved_api_key = load_api_key()
     except Exception as exc:
@@ -180,19 +198,19 @@ def show_config_window() -> SessionOptions | None:
 
     add_description(
         "The API key used to connect to Google's Gemini service.",
-        7,
+        8,
     )
 
     # Audio source
     ttk.Label(frame, text="Audio source").grid(
-        row=8, column=0, sticky="w"
+        row=9, column=0, sticky="w"
     )
 
     audio_source = tk.StringVar(value=preferences["audio_source"])
 
     audio_frame = ttk.Frame(frame)
     audio_frame.grid(
-        row=8, column=1, sticky="w", pady=6
+        row=9, column=1, sticky="w", pady=6
     )
 
     ttk.Radiobutton(
@@ -212,7 +230,7 @@ def show_config_window() -> SessionOptions | None:
     add_description(
         "Choose whether Ghost LLM captures audio from the computer "
         "or from a microphone.",
-        8,
+        9,
     )
 
     # Additional instructions
@@ -220,7 +238,7 @@ def show_config_window() -> SessionOptions | None:
         frame,
         text="Additional instructions",
     ).grid(
-        row=9,
+        row=10,
         column=0,
         columnspan=2,
         sticky="w",
@@ -233,7 +251,7 @@ def show_config_window() -> SessionOptions | None:
         height=5,
     )
     instructions.grid(
-        row=10,
+        row=11,
         column=0,
         columnspan=2,
         sticky="w",
@@ -244,7 +262,7 @@ def show_config_window() -> SessionOptions | None:
     add_description(
         "Customize personality, tone, communication style, "
         "behavioral traits, or other details of the simulated person.",
-        10,
+        11,
     )
 
     def start_session():
@@ -278,6 +296,7 @@ def show_config_window() -> SessionOptions | None:
                 "audio_source": audio_source.get(),
                 "strict_personal_background": strict_personal_background.get(),
                 "empty_system_context": empty_system_context.get(),
+                "click_through": click_through.get(),
             })
             save_extra_instructions(instructions.get("1.0", "end-1c"))
             save_api_key(key)
@@ -301,6 +320,7 @@ def show_config_window() -> SessionOptions | None:
             audio_source=audio_source.get(),
             strict_personal_background=strict_personal_background.get(),
             empty_system_context=empty_system_context.get(),
+            click_through=click_through.get(),
         )
 
         root.destroy()
@@ -310,7 +330,7 @@ def show_config_window() -> SessionOptions | None:
 
     buttons = ttk.Frame(frame)
     buttons.grid(
-        row=11,
+        row=12,
         column=0,
         columnspan=3,
         sticky="e",
