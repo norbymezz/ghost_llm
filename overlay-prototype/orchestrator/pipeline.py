@@ -25,7 +25,7 @@ from orchestrator.pipeline_audio import (
     stop_live_audio,
 )
 from orchestrator.pipeline_capture import run_capture_job
-
+from orchestrator.pipeline_ocr import run_ocr_worker
 
 # Modificadores y teclas virtuales Win32
 MOD_ALT = 0x0001
@@ -142,6 +142,7 @@ class OverlayPipeline:
         self._overlay_y = self.overlay_cfg.y
         self._overlay_width = self.overlay_cfg.width
         self._overlay_height = self.overlay_cfg.height
+        self._overlay_geometry_lock = threading.Lock()
         self._overlay_alpha = 255
         self._busy = False
         self._busy_lock = threading.Lock()
@@ -150,8 +151,11 @@ class OverlayPipeline:
         self._audio_lock = threading.Lock()
         self._audio_worker: threading.Thread | None = None
         self._utterance_queue: queue.Queue[str | None] = queue.Queue(maxsize=5)
+        self._ocr_queue: queue.Queue[str | None] = queue.Queue(maxsize=5)
+        self._ocr_worker: threading.Thread | None = None
         self._transcription_worker: threading.Thread | None = None
         self._llm_busy = threading.Event()
+        self._response_lock = threading.Lock()
         self._utterance_lock = threading.Lock()
         self._pending_transcript_parts: list[str] = []
         self._vad = None
@@ -184,6 +188,15 @@ class OverlayPipeline:
     def _run_capture_job(self, bridge: OverlayBridge) -> None:
         run_capture_job(self, bridge)
 
+    def _get_overlay_geometry(self) -> tuple[int, int, int, int]:
+        with self._overlay_geometry_lock:
+            return (
+                self._overlay_x,
+                self._overlay_y,
+                self._overlay_width,
+                self._overlay_height,
+            )
+
     # Delegaciones de audio: se conservan los nombres originales.
     def _on_partial_transcription(
         self,
@@ -200,6 +213,9 @@ class OverlayPipeline:
         bridge: OverlayBridge,
     ) -> None:
         run_transcription_worker(self, bridge)
+
+    def _run_ocr_worker(self, bridge: OverlayBridge) -> None:
+        run_ocr_worker(self, bridge)
 
     def _stop_live_audio(self) -> None:
         stop_live_audio(self)
@@ -246,44 +262,50 @@ class OverlayPipeline:
             self.stop()
 
         elif hotkey_id == OvHotkeyId.MOVE_UP:
-            y = self._overlay_y - OVERLAY_MOVE_STEP
-            bridge.set_position(self._overlay_x, y)
-            self._overlay_y = y
+            with self._overlay_geometry_lock:
+                y = self._overlay_y - OVERLAY_MOVE_STEP
+                bridge.set_position(self._overlay_x, y)
+                self._overlay_y = y
 
         elif hotkey_id == OvHotkeyId.MOVE_DOWN:
-            y = self._overlay_y + OVERLAY_MOVE_STEP
-            bridge.set_position(self._overlay_x, y)
-            self._overlay_y = y
+            with self._overlay_geometry_lock:
+                y = self._overlay_y + OVERLAY_MOVE_STEP
+                bridge.set_position(self._overlay_x, y)
+                self._overlay_y = y
 
         elif hotkey_id == OvHotkeyId.MOVE_LEFT:
-            x = self._overlay_x - OVERLAY_MOVE_STEP
-            bridge.set_position(x, self._overlay_y)
-            self._overlay_x = x
+            with self._overlay_geometry_lock:
+                x = self._overlay_x - OVERLAY_MOVE_STEP
+                bridge.set_position(x, self._overlay_y)
+                self._overlay_x = x
 
         elif hotkey_id == OvHotkeyId.MOVE_RIGHT:
-            x = self._overlay_x + OVERLAY_MOVE_STEP
-            bridge.set_position(x, self._overlay_y)
-            self._overlay_x = x
+            with self._overlay_geometry_lock:
+                x = self._overlay_x + OVERLAY_MOVE_STEP
+                bridge.set_position(x, self._overlay_y)
+                self._overlay_x = x
 
         elif hotkey_id == OvHotkeyId.RESIZE_INCREASE:
-            width = self._overlay_width + OVERLAY_RESIZE_WIDTH_STEP
-            height = self._overlay_height + OVERLAY_RESIZE_HEIGHT_STEP
-            bridge.set_size(width, height)
-            self._overlay_width = width
-            self._overlay_height = height
+            with self._overlay_geometry_lock:
+                width = self._overlay_width + OVERLAY_RESIZE_WIDTH_STEP
+                height = self._overlay_height + OVERLAY_RESIZE_HEIGHT_STEP
+                bridge.set_size(width, height)
+                self._overlay_width = width
+                self._overlay_height = height
 
         elif hotkey_id == OvHotkeyId.RESIZE_DECREASE:
-            width = max(
-                OVERLAY_MIN_WIDTH,
-                self._overlay_width - OVERLAY_RESIZE_WIDTH_STEP,
-            )
-            height = max(
-                OVERLAY_MIN_HEIGHT,
-                self._overlay_height - OVERLAY_RESIZE_HEIGHT_STEP,
-            )
-            bridge.set_size(width, height)
-            self._overlay_width = width
-            self._overlay_height = height
+            with self._overlay_geometry_lock:
+                width = max(
+                    OVERLAY_MIN_WIDTH,
+                    self._overlay_width - OVERLAY_RESIZE_WIDTH_STEP,
+                )
+                height = max(
+                    OVERLAY_MIN_HEIGHT,
+                    self._overlay_height - OVERLAY_RESIZE_HEIGHT_STEP,
+                )
+                bridge.set_size(width, height)
+                self._overlay_width = width
+                self._overlay_height = height
 
         elif hotkey_id == OvHotkeyId.OPACITY_INCREASE:
             alpha = min(255, self._overlay_alpha + OVERLAY_OPACITY_STEP)
@@ -314,6 +336,13 @@ class OverlayPipeline:
                     daemon=True,
                 )
                 self._transcription_worker.start()
+            if self.llm_client is not None:
+                self._ocr_worker = threading.Thread(
+                    target=self._run_ocr_worker,
+                    args=(bridge,),
+                    daemon=True,
+                )
+                self._ocr_worker.start()
             if hotkey_failures:
                 warning = "Inicio parcial: algunos atajos no están disponibles:\n" + "\n".join(
                     f"- {failure}" for failure in hotkey_failures
@@ -371,5 +400,24 @@ class OverlayPipeline:
                     if self._transcription_worker.is_alive():
                         print(
                             "Advertencia: el worker LLM no terminó "
+                            "dentro del tiempo esperado."
+                        )
+                # 7. Descartar capturas OCR pendientes.
+                while True:
+                    try:
+                        self._ocr_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    else:
+                        self._ocr_queue.task_done()
+
+                # 8. Terminar el worker OCR.
+                if self._ocr_worker is not None:
+                    self._ocr_queue.put_nowait(None)
+                    self._ocr_worker.join(timeout=15)
+
+                    if self._ocr_worker.is_alive():
+                        print(
+                            "Advertencia: el worker OCR no terminó "
                             "dentro del tiempo esperado."
                         )
