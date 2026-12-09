@@ -2,7 +2,7 @@
 
 Prototipo experimental en Windows que combina un módulo nativo en **C** (Win32) y un orquestador en **Python**. Actualmente implementa una ventana flotante (*overlay*), atajos globales y captura de regiones de pantalla, con transferencia de imágenes BGRA hacia Python y exportación de diagnóstico a PNG.
 
-El proyecto incorpora una integración funcional experimental con Google Gemini. El pipeline permite capturar audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado, transcribirlo con Gemini STT, enviar la transcripción a Gemini LLM junto con un contexto de sistema y mostrar la respuesta generada en el overlay.
+El proyecto incorpora dos flujos experimentales de procesamiento con Google Gemini. El flujo de audio captura sonido desde el micrófono o mediante loopback del dispositivo de salida, lo transcribe con Gemini STT y envía la transcripción a Gemini LLM junto con un contexto de sistema. El flujo de captura de pantalla ejecuta OCR local mediante Tesseract y envía el texto reconocido a Gemini LLM para generar una respuesta progresiva en el overlay.
 
 > **Nota de alcance:** este repositorio es un laboratorio técnico orientado a arquitectura, latencia, concurrencia y pruebas locales. No constituye una solución lista para producción ni garantiza ocultamiento frente a todos los métodos de captura o inspección del sistema.
 
@@ -58,29 +58,48 @@ La solución separa la interacción directa con el sistema operativo de la lógi
   - `pipeline.py`: configuración, estado compartido y coordinación general.
   - `hotkeys.py`: registro de atajos globales.
   - `pipeline_capture.py`: captura de pantalla y procesamiento OCR.
+  - `pipeline_ocr.py`: procesamiento de consultas OCR mediante Gemini y actualización progresiva del overlay.
   - `pipeline_audio.py`: captura de audio, transcripción y procesamiento de respuestas LLM.
 
 ```text
 [Hotkeys / Win32 Loop (C)]
-             │
-             ▼
-     [Event Queue (Python)]
-             │
-             ▼
-      [Capture Worker]
-             │
-             ▼
- [Screen Capture (C / Win32 GDI)]
-             │
-       [BGRA Buffer]
-             │
-             ▼
-       [Python Callback]
-             │
-             ▼
- [BGRA → RGBA / PNG (diagnóstico)]
+            │
+            ▼
+    [Event Queue (Python)]
+            │
+      ┌─────┴──────────┐
+      ▼                ▼
+[Capture Worker]  [Audio Pipeline]
+      │                │
+      ▼                ▼
+[Screen Capture]  [Audio Capture]
+      │                │
+      ▼                ▼
+[BGRA Buffer]    [Gemini Live STT]
+      │                │
+      ▼                ▼
+[Python Callback] [Transcription]
+      │                │
+      ▼                ▼
+[Local Tesseract] [LLM Processing]
+      │                │
+      ▼                │
+[OCR Queue]            │
+      │                │
+      ▼                │
+[OCR Worker]           │
+      │                │
+      └───────┬────────┘
+              ▼
+       [Gemini LLM]
+              │
+              ▼
+     [Progressive Response]
+              │
+              ▼
+       [Overlay Render (C)]
 
-[Python Orchestrator] ──(texto / estado)──► [Overlay Render (C)]
+[BGRA → RGBA / PNG (diagnóstico)]
 ```
 
 ---
@@ -93,6 +112,7 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Exclusión del overlay de métodos de captura compatibles con `WDA_EXCLUDEFROMCAPTURE`.
 - Atajos globales para mostrar/ocultar, capturar y limpiar.
 - Captura de regiones de pantalla mediante Win32 GDI.
+- Sincronización de la región de captura con la posición y dimensiones actuales del overlay, con pruebas de movimiento y redimensionamiento.
 - Transferencia de imágenes BGRA desde C hacia Python mediante `ctypes`.
 - Conversión BGRA/RGBA y exportación de capturas de diagnóstico a PNG.
 - Pipeline de eventos y captura con worker independiente.
@@ -107,11 +127,16 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Envío de la transcripción a Gemini LLM con contexto de sistema.
 - Ejecución del procesamiento en un worker y visualización de la respuesta en el overlay.
 
+### Implementado, con integración pendiente de pruebas
+
+- Envío automático del texto OCR a Gemini mediante una cola y un worker independiente.
+- Actualización progresiva en el overlay de las respuestas generadas a partir del OCR.
+
 ### Pendiente de desarrollo
 
-- Evaluar y mejorar el procesamiento de imágenes capturadas.
-- Definir el formato de resultados y su comunicación hacia el overlay.
-- Evaluar rendimiento y comportamiento bajo carga.
+- Validar la correspondencia entre coordenadas de captura y coordenadas del overlay bajo distintas escalas DPI y configuraciones de monitores.
+- Evaluar la fidelidad del OCR y la reconstrucción de la estructura espacial del texto, especialmente sobre código fuente.
+- Evaluar el rendimiento y el comportamiento del pipeline bajo carga.
 
 ## Hitos
 

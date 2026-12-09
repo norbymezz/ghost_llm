@@ -23,6 +23,7 @@ El orquestador mantiene `OverlayPipeline` como punto central de coordinación. P
 | `hotkeys.py` | Registro de atajos globales y gestión de errores de registro. |
 | `pipeline_capture.py` | Captura de regiones de pantalla, construcción de frames y ejecución del OCR. |
 | `pipeline_audio.py` | Inicio y detención de la captura de audio, recepción de transcripciones y procesamiento de intervenciones mediante el LLM. |
+| `pipeline_ocr.py` | Worker independiente que procesa las consultas OCR mediante Gemini y actualiza progresivamente el overlay. |
 
 `OverlayPipeline` conserva el estado compartido y delega las operaciones en los módulos especializados. Se mantienen los métodos de acceso originales para preservar la compatibilidad con los componentes y las pruebas existentes.
 
@@ -38,7 +39,7 @@ La ventana overlay admite controles independientes de la captura:
 - Mostrar y ocultar la ventana.
 - Limpieza del texto mostrado.
 
-La geometría de la ventana y la región de captura se mantienen actualmente independientes.
+La región de captura utiliza la posición y las dimensiones actuales del overlay. La geometría compartida está protegida mediante un bloqueo para evitar lecturas inconsistentes durante movimientos y redimensionamientos. La equivalencia de coordenadas bajo distintas configuraciones DPI de Windows todavía requiere validación.
 
 #### Atajos globales
 
@@ -125,7 +126,7 @@ El OCR reconoce texto, pero no garantiza reconstruir fielmente:
 - Posiciones originales de los caracteres.
 - Estructura exacta del código fuente.
 
-La reconstrucción geométrica y la evaluación de fidelidad siguen pendientes.
+La reconstrucción de la estructura espacial del texto y la evaluación sistemática de fidelidad del OCR, especialmente sobre código fuente, siguen pendientes.
 
 ## Integración LLM: Google Gemini
 
@@ -133,7 +134,25 @@ Se implementó una integración experimental con Google Gemini mediante el SDK o
 
 La clase `GeminiClient` permite enviar consultas y recibir respuestas. También ofrece generación progresiva mediante `generate_stream`, utilizada por el pipeline principal para actualizar el overlay a medida que llegan los fragmentos de texto.
 
+#### Timeout de inicio del stream
+
+`generate_stream` establece un timeout de **10 segundos para recibir el primer fragmento** de Gemini.
+
+- Si el primer fragmento llega dentro de ese plazo, el stream continúa normalmente. Este límite no se aplica a los fragmentos siguientes ni a la duración total de la respuesta.
+- Si no llega ningún fragmento en 10 segundos, se interrumpe la espera y se genera un `TimeoutError`. El overlay informa el problema y solicita volver a capturar o enviar la consulta.
+- No se realizan reintentos automáticos.
+
+**Limitación técnica:** el timeout no cancela inmediatamente la operación de red del SDK. La generación se ejecuta en un hilo productor independiente (*daemon thread*). Si el SDK permanece bloqueado, ese hilo puede seguir activo hasta que la llamada retorne o se interrumpa por sus propios mecanismos de timeout. El resultado tardío se descarta.
+
 La autenticación requiere una clave de Google AI Studio, ingresada por el usuario en la ventana inicial de configuración.
+
+### Flujo OCR → Gemini
+
+Al realizar una captura de pantalla, el sistema ejecuta el reconocimiento OCR local mediante Tesseract. Si obtiene texto y existe un cliente Gemini disponible, envía el resultado a una cola de procesamiento.
+
+Un worker independiente consume esa cola, consulta a Gemini y actualiza progresivamente el overlay a medida que recibe los fragmentos de respuesta. Así, el flujo de captura OCR puede continuar sin esperar a que termine la generación de Gemini.
+
+Este mecanismo es independiente del flujo de audio: el OCR parte de una captura de pantalla, mientras que el flujo de audio parte de una transcripción de voz.
 
 ## Pipeline de audio: STT + LLM
 
@@ -260,6 +279,7 @@ Implementado y probado:
 - Integración de Tesseract OCR 5 mediante Python.
 - Motor OCR configurable y stub para pruebas.
 - Visualización de resultados OCR en el overlay.
+- Uso de la geometría actual del overlay para la captura, con pruebas de movimiento y redimensionamiento.
 - Integración experimental de Google Gemini mediante `GeminiClient`.
 - Envío de prompts desde la consola y visualización de respuestas en el overlay.
 - Captura de audio desde el micrófono o mediante loopback del dispositivo de salida predeterminado.
@@ -269,9 +289,12 @@ Implementado y probado:
 - Visualización de transcripciones parciales y procesamiento de transcripciones finales.
 - Integración del flujo STT → LLM en `OverlayPipeline`, con workers y respuestas progresivas mediante `generate_stream`.
 
-La captura, el guardado PNG, el reconocimiento OCR local y los controles interactivos del overlay están implementados y probados.
+### Implementado, con integración pendiente de pruebas
 
-La geometría del overlay todavía no controla automáticamente la geometría de captura: ambas se configuran de manera independiente.
+- Envío automático del texto OCR a Gemini mediante una cola y un worker independiente.
+- Actualización progresiva en el overlay de las respuestas generadas a partir del OCR.
+
+La región de captura utiliza la geometría actual del overlay. La sincronización de posición y dimensiones está implementada y protegida mediante un bloqueo para evitar lecturas inconsistentes durante movimientos y redimensionamientos.
 
 La fidelidad del reconocimiento OCR sobre código fuente todavía requiere evaluación.
 
@@ -303,9 +326,8 @@ Los archivos PNG de diagnóstico se guardan en `debug_captures/`.
 
 ### Interfaz del overlay y captura
 
-- Sincronizar opcionalmente la geometría del overlay con la región de captura.
 - Permitir ajustar la región de captura de manera independiente cuando sea necesario.
-- Revisar el escalado DPI de Windows.
+- Validar la correspondencia entre coordenadas de captura y coordenadas del overlay bajo distintas escalas DPI y configuraciones de monitores.
 
 ### OCR
 

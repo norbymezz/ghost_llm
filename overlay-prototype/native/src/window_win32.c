@@ -105,7 +105,7 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     SetBkMode(hdc, TRANSPARENT);
 
     HFONT font = CreateFontW(
-        -11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        -16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas"
     );
@@ -120,17 +120,58 @@ static void paint_overlay(HWND hwnd, HDC hdc) {
     DrawTextW(hdc, wide_status, -1, &status_rc,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-    RECT body_rc = { rc.left + 12, rc.top + 34, rc.right - 12, rc.bottom - 58 };
+    RECT shortcuts_rc = {
+        rc.left + 12,
+        rc.bottom - 8,
+        rc.right - 12,
+        rc.bottom
+    };
+
+    RECT shortcuts_measure = shortcuts_rc;
+
+    DrawTextW(
+        hdc,
+        shortcuts,
+        -1,
+        &shortcuts_measure,
+        DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT
+    );
+
+    int shortcuts_height =
+        shortcuts_measure.bottom - shortcuts_measure.top;
+
+    shortcuts_rc.top = rc.bottom - 8 - shortcuts_height;
+
+    RECT body_rc = {
+        rc.left + 12,
+        rc.top + 34,
+        rc.right - 12,
+        shortcuts_rc.top - 8
+    };
+
     if (local_state == OV_STATE_RESPONSE) {
         SetTextColor(hdc, RGB(130, 230, 170));
     } else {
         SetTextColor(hdc, RGB(230, 235, 242));
     }
-    DrawTextW(hdc, wide_buf, -1, &body_rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
 
-    RECT shortcuts_rc = { rc.left + 12, rc.bottom - 34, rc.right - 12, rc.bottom - 3 };
+    DrawTextW(
+        hdc,
+        wide_buf,
+        -1,
+        &body_rc,
+        DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX
+    );
+
     SetTextColor(hdc, RGB(255, 210, 80));
-    DrawTextW(hdc, shortcuts, -1, &shortcuts_rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+
+    DrawTextW(
+        hdc,
+        shortcuts,
+        -1,
+        &shortcuts_rc,
+        DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX
+    );
 
     SelectObject(hdc, old_font);
     DeleteObject(font);
@@ -175,12 +216,26 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
             const int* position = (const int*)lparam;
             if (!position) return 0;
 
-            return SetWindowPos(
+            if (!SetWindowPos(
                 hwnd, NULL,
                 position[0], position[1],
                 0, 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-            );
+            )) {
+                return 0;
+            }
+
+            RECT rect = {0};
+            if (GetWindowRect(hwnd, &rect)) {
+                printf(
+                    "[DPI DEBUG] After resize: x=%ld y=%ld width=%ld height=%ld\n",
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top
+                );
+            }
+            return 1;
         }
 
         case WM_OV_SET_SIZE: {
@@ -194,6 +249,16 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
             )) {
                 return 0;
+            }
+            RECT rect = {0};
+            if (GetWindowRect(hwnd, &rect)) {
+                printf(
+                    "[DPI DEBUG] After move: x=%ld y=%ld width=%ld height=%ld\n",
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top
+                );
             }
 
             InvalidateRect(hwnd, NULL, TRUE);
@@ -265,6 +330,15 @@ static LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
 static DWORD WINAPI overlay_thread_main(LPVOID param) {
     (void)param;
 
+    DPI_AWARENESS_CONTEXT previous_context =
+        SetThreadDpiAwarenessContext(
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        );
+
+    if (previous_context == NULL) {
+        printf("[DPI DEBUG] Failed to set Per-Monitor DPI Awareness\n");
+    }
+
     HINSTANCE hinst = GetModuleHandleW(NULL);
     const wchar_t* class_name = L"GhostOverlayWindowClass";
 
@@ -310,6 +384,35 @@ static DWORD WINAPI overlay_thread_main(LPVOID param) {
         SetEvent(g_ov.ready_event);
         return 1;
     }
+
+    UINT window_dpi = GetDpiForWindow(hwnd);
+    UINT system_dpi = GetDpiForSystem();
+
+    printf(
+        "[DPI DEBUG] Window DPI: %u | System DPI: %u\n",
+        window_dpi,
+        system_dpi
+    );
+
+    RECT window_rect = {0};
+    RECT client_rect = {0};
+
+    GetWindowRect(hwnd, &window_rect);
+    GetClientRect(hwnd, &client_rect);
+
+    printf(
+        "[DPI DEBUG] Window: x=%ld y=%ld width=%ld height=%ld\n",
+        window_rect.left,
+        window_rect.top,
+        window_rect.right - window_rect.left,
+        window_rect.bottom - window_rect.top
+    );
+
+    printf(
+        "[DPI DEBUG] Client: width=%ld height=%ld\n",
+        client_rect.right - client_rect.left,
+        client_rect.bottom - client_rect.top
+    );
 
     if (g_ov.cfg.click_through) {
         if (!SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)) {
