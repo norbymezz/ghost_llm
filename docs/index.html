@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10131b">
+  <meta name="description" content="GhostLLM: un asistente experimental para Windows con overlay, captura de pantalla, transcripción de audio y procesamiento con Gemini.">
+  <title>GhostLLM — Tu espacio de trabajo, aumentado</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#" aria-label="GhostLLM, inicio">
+      <span class="brand-mark">G</span><span>Ghost<span class="brand-light">LLM</span></span>
+    </a>
+    <nav aria-label="Navegación principal">
+      <a href="#funciones">Funciones</a>
+      <a href="#guia">Guía</a>
+      <a href="#como-funciona">Cómo funciona</a>
+      <a href="#capturas">Interfaz</a>
+      <a href="#instalacion">Instalación</a>
+    </nav>
+    <a class="header-cta" href="#instalacion">Obtener GhostLLM <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="status-dot"></span> PROYECTO EXPERIMENTAL · WINDOWS</p>
+        <h1>Tu trabajo.<br><span>Una capa más inteligente.</span></h1>
+        <p class="hero-lead">GhostLLM es un asistente de escritorio que combina un overlay flotante, captura de pantalla, transcripción de audio y modelos Gemini para acompañar tu flujo de trabajo.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#instalacion">Conocer la instalación <span aria-hidden="true">→</span></a>
+          <a class="text-link" href="#como-funciona">Ver cómo funciona</a>
+        </div>
+        <p class="hero-note">No reemplaza tus aplicaciones: trabaja como una capa independiente sobre el escritorio.</p>
+      </div>
+      <div class="hero-visual">
+        <div class="visual-glow"></div>
+        <div class="visual-window">
+          <div class="window-bar"><span></span><span></span><span></span><small>GhostLLM · Overlay</small></div>
+          <div class="window-content">
+            <div class="mini-label">GHOSTLLM / RESPONSE</div>
+            <div class="fake-line wide"></div><div class="fake-line"></div>
+            <div class="fake-line medium"></div>
+            <div class="answer-chip"><span class="answer-icon">✳</span><span>Respuesta en curso</span><i></i></div>
+            <div class="fake-line wide dim"></div><div class="fake-line short dim"></div>
+          </div>
+        </div>
+        <div class="floating-tag tag-top"><span class="tag-icon">⌁</span> Audio en tiempo real</div>
+        <div class="floating-tag tag-bottom"><span class="tag-icon">▧</span> Captura + OCR</div>
+        <div class="visual-caption">UN ASISTENTE INTEGRADO AL ESCRITORIO</div>
+      </div>
+    </section>
+
+    <section class="metrics-strip" aria-label="Indicadores del proyecto">
+      <div><strong>Windows</strong><span>Plataforma actual</span></div>
+      <div><strong>C / Python</strong><span>Arquitectura híbrida</span></div>
+      <div><strong>Gemini</strong><span>Procesamiento de IA</span></div>
+      <div><strong>Experimental</strong><span>Estado del proyecto</span></div>
+    </section>
+
+
+    <section class="section guide-section" id="guia">
+      <div class="section-heading">
+        <p class="eyebrow">01 / CONFIGURACIÓN INICIAL</p>
+        <h2>Empezá a usar<br>GhostLLM.</h2>
+        <p class="section-subtitle">Cuatro pasos para instalar, configurar y comenzar a utilizar la aplicación.</p>
+      </div>
+
+      <div class="guide-grid">
+        <article class="guide-step">
+          <span class="guide-number">01</span>
+          <h3>Descargar GhostLLM</h3>
+          <p>Descargá el instalador para Windows y ejecutá la aplicación.</p>
+          <a class="guide-link" href="https://drive.google.com/file/d/1GEoWAcl9BKLJ5yDMTHz5qCcf-W-awR-_/view?usp=drive_link" target="_blank" rel="noopener noreferrer" data-download-link data-goatcounter-click="download_click">Descargar instalador ↗</a>
+        </article>
+
+        <article class="guide-step">
+          <span class="guide-number">02</span>
+          <h3>Crear una API key</h3>
+          <p>Generá tu propia clave de acceso a los servicios de Gemini desde Google AI Studio.</p>
+          <a class="guide-link" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio ↗</a>
+        </article>
+
+        <article class="guide-step guide-step-visual">
+          <span class="guide-number">03</span>
+          <h3>Configurar GhostLLM</h3>
+          <p>Completá los campos principales:</p>
+          <ul>
+            <li><strong>Role:</strong> rol o perspectiva que asumirá el asistente.</li>
+            <li><strong>Word count:</strong> extensión de las respuestas.</li>
+            <li><strong>API Key:</strong> tu clave de Gemini.</li>
+            <li><strong>Additional Instructions:</strong> instrucciones adicionales para orientar las respuestas.</li>
+          </ul>
+          <img src="images/settings.png" alt="Ventana de configuración de GhostLLM" loading="lazy">
+        </article>
+
+        <article class="guide-step guide-step-visual">
+          <span class="guide-number">04</span>
+          <h3>Capturar audio remoto</h3>
+          <p>Activá Remote Audio Capture para recibir y transcribir el audio que reproduce el dispositivo de salida, independientemente de la aplicación que lo origine.</p>
+          <img src="images/overlay.png" alt="Overlay de GhostLLM durante su funcionamiento" loading="lazy">
+        </article>
+      </div>
+    </section>
+
+    <section class="section intro-section" id="como-funciona">
+      <div class="section-heading">
+        <p class="eyebrow">01 / FLUJO DE TRABAJO</p>
+        <h2>De la información<br> a una respuesta útil.</h2>
+      </div>
+      <div class="intro-copy">
+        <p>GhostLLM reúne distintas fuentes de información y las procesa mediante un flujo configurable. Podés trabajar con audio del micrófono o del sistema, o capturar una región de la pantalla para reconocer su texto.</p>
+        <p>El resultado se presenta en una ventana flotante, separada de la aplicación que estés utilizando.</p>
+      </div>
+      <div class="flow-grid">
+        <article class="flow-card"><span class="flow-number">01</span><div class="flow-symbol">⌁</div><h3>Entrada</h3><p>Audio del micrófono o del dispositivo de salida; también captura de una región de pantalla.</p></article>
+        <article class="flow-card"><span class="flow-number">02</span><div class="flow-symbol">⌕</div><h3>Interpretación</h3><p>Transcripción de audio y reconocimiento de texto mediante OCR.</p></article>
+        <article class="flow-card"><span class="flow-number">03</span><div class="flow-symbol">✳</div><h3>Procesamiento</h3><p>Gemini procesa el contexto y genera una respuesta según las instrucciones configuradas.</p></article>
+        <article class="flow-card"><span class="flow-number">04</span><div class="flow-symbol">▱</div><h3>Presentación</h3><p>La respuesta aparece en el overlay y puede consultarse mientras seguís trabajando.</p></article>
+      </div>
+    </section>
+
+    <section class="section features-section" id="funciones">
+      <div class="section-heading">
+        <p class="eyebrow">02 / CAPACIDADES</p>
+        <h2>Herramientas que<br>trabajan en conjunto.</h2>
+        <p class="section-subtitle">Un conjunto de funciones integradas en una aplicación de escritorio.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card feature-large"><div class="feature-icon">▱</div><h3>Overlay flotante</h3><p>Ventana nativa de Windows para mostrar estados, transcripciones y respuestas. Permite ajustar posición, tamaño y opacidad.</p><span class="feature-index">01</span></article>
+        <article class="feature-card"><div class="feature-icon">⌁</div><h3>Audio y transcripción</h3><p>Entrada desde micrófono o loopback del dispositivo de salida predeterminado, independiente de la aplicación que reproduzca el audio.</p><span class="feature-index">02</span></article>
+        <article class="feature-card"><div class="feature-icon">▧</div><h3>Captura y OCR</h3><p>Seleccioná una región de pantalla para extraer texto mediante Tesseract.</p><span class="feature-index">03</span></article>
+        <article class="feature-card"><div class="feature-icon">✳</div><h3>Integración con Gemini</h3><p>Transcripción y generación de respuestas con modelos Gemini, utilizando tu propia API key.</p><span class="feature-index">04</span></article>
+        <article class="feature-card"><div class="feature-icon">⌨</div><h3>Atajos globales</h3><p>Controlá la visibilidad, la captura, la grabación y otros ajustes sin cambiar de ventana.</p><span class="feature-index">05</span></article>
+        <article class="feature-card"><div class="feature-icon">◈</div><h3>Configuración</h3><p>Elegí la fuente de audio, configurá la conexión con Gemini y ajustá el comportamiento del overlay.</p><span class="feature-index">06</span></article>
+      </div>
+    </section>
+
+    <section class="section screenshots-section" id="capturas">
+      <div class="section-heading">
+        <p class="eyebrow">03 / INTERFAZ</p>
+        <h2>Una interfaz discreta.<br>Controles a mano.</h2>
+      </div>
+      <div class="screenshots">
+        <figure class="screenshot-card screenshot-main">
+          <img src="images/overlay.png" alt="Captura de la ventana flotante de GhostLLM" loading="lazy">
+          <figcaption><span>01</span><div><strong>Overlay</strong><small>Ventana flotante y área de respuesta</small></div></figcaption>
+        </figure>
+        <figure class="screenshot-card">
+          <img src="images/settings.png" alt="Captura de la ventana de configuración de GhostLLM" loading="lazy">
+          <figcaption><span>02</span><div><strong>Configuración</strong><small>Opciones de conexión y comportamiento</small></div></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section hotkeys-section">
+      <div class="section-heading">
+        <p class="eyebrow">04 / CONTROL RÁPIDO</p>
+        <h2>Atajos de teclado.</h2>
+        <p class="section-subtitle">Los atajos globales actuales permiten operar GhostLLM sin buscar sus controles en pantalla.</p>
+      </div>
+      <div class="hotkey-list">
+        <div><span>Mostrar / ocultar overlay</span><kbd>Ctrl</kbd><b>+</b><kbd>Alt</kbd><b>+</b><kbd>F6</kbd></div>
+        <div><span>Iniciar / finalizar audio</span><kbd>Ctrl</kbd><b>+</b><kbd>Alt</kbd><b>+</b><kbd>F7</kbd></div>
+        <div><span>Capturar región</span><kbd>Ctrl</kbd><b>+</b><kbd>Alt</kbd><b>+</b><kbd>F9</kbd></div>
+        <div><span>Limpiar overlay</span><kbd>Ctrl</kbd><b>+</b><kbd>Alt</kbd><b>+</b><kbd>F10</kbd></div>
+        <div><span>Mover overlay</span><kbd>Ctrl</kbd><b>+</b><kbd>Alt</kbd><b>+</b><kbd>↑ ↓ ← →</kbd></div>
+      </div>
+      <p class="fine-print">También hay atajos para cambiar tamaño, opacidad y cerrar la aplicación. Consultá el README para la lista completa.</p>
+    </section>
+
+    <section class="install-section" id="instalacion">
+      <div class="install-inner">
+        <div>
+          <p class="eyebrow">05 / PRIMEROS PASOS</p>
+          <h2>Probá GhostLLM<br>en Windows.</h2>
+          <p>La distribución actual es experimental. Para utilizar las funciones de IA necesitás configurar tu propia API key de Google Gemini y disponer de los componentes requeridos por la aplicación.</p>
+          <a class="button button-primary" href="https://drive.google.com/file/d/1GEoWAcl9BKLJ5yDMTHz5qCcf-W-awR-_/view?usp=drive_link" target="_blank" rel="noopener noreferrer" data-download-link data-goatcounter-click="download_click">Descargar instalador <span aria-hidden="true">↗</span></a>
+          <p class="download-note">Versión publicada: GhostLLM 1.0.0 para Windows · Enlace de Google Drive</p>
+        </div>
+        <aside class="requirements">
+          <h3>Antes de empezar</h3>
+          <ul>
+            <li>Windows 10/11 de 64 bits</li>
+            <li>Conexión a Internet para los servicios de Gemini</li>
+            <li>Una API key de Google Gemini</li>
+            <li>Dispositivo de audio para la entrada elegida</li>
+          </ul>
+          <a href="https://github.com/norbymezz/ghost_llm" target="_blank" rel="noopener noreferrer">Código fuente y documentación en GitHub ↗</a>
+        </aside>
+      </div>
+    </section>
+
+    <section class="notice-section">
+      <div class="notice-mark">i</div>
+      <div><h3>Un proyecto en desarrollo</h3><p>GhostLLM es un laboratorio técnico y un prototipo funcional. Algunas funciones pueden tener limitaciones de precisión, rendimiento o compatibilidad. La exclusión del overlay de capturas depende del mecanismo utilizado por cada aplicación y no garantiza invisibilidad frente a todos los métodos de captura o inspección. No está presentado como software listo para producción.</p></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <a class="brand" href="#"><span class="brand-mark">G</span><span>Ghost<span class="brand-light">LLM</span></span></a>
+    <span>Proyecto experimental para Windows</span>
+    <a href="https://github.com/norbymezz/ghost_llm" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+  </footer>
+  <script data-goatcounter="https://norbymezz.goatcounter.com/count"
+    async src="//gc.zgo.at/count.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
