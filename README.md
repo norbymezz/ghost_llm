@@ -10,12 +10,12 @@ El proyecto incorpora dos flujos experimentales de procesamiento con Google Gemi
 
 ## Descarga
 
-[**Descargar GhostLLM 1.0.0 para Windows**](https://drive.google.com/file/d/1GEoWAcl9BKLJ5yDMTHz5qCcf-W-awR-_/view?usp=drive_link)
+[**Descargar GhostLLM 1.0.1 para Windows**](https://github.com/norbymezz/ghost_llm/releases/download/v1.0.1/GhostLLM-Setup.exe)
 
 **Verificación de integridad (SHA-256):**
 
 ```text
-99C61281E75CE4E89502409F1C0F645B0444167D8E83025592AD6E5D54D68D53
+8ED25224ADAC0C686F1C6A0548BFA9E287911A459B08695B38E957316E59BAA7
 ```
 
 ## Interfaz
