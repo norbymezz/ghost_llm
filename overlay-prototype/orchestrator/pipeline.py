@@ -155,6 +155,7 @@ class OverlayPipeline:
         self._ocr_worker: threading.Thread | None = None
         self._transcription_worker: threading.Thread | None = None
         self._llm_busy = threading.Event()
+        self._response_lock = threading.Lock()
         self._utterance_lock = threading.Lock()
         self._pending_transcript_parts: list[str] = []
         self._vad = None

@@ -155,25 +155,32 @@ def on_partial_transcription(
     if pipeline._stop_event.is_set():
         return
 
-    with pipeline._utterance_lock:
-        if pipeline._stop_event.is_set() or pipeline._llm_busy.is_set():
-            return
+    if not pipeline._response_lock.acquire(blocking=False):
+        return
 
-        visible_parts = [
-            *pipeline._pending_transcript_parts,
-            text.strip(),
-        ]
-        accumulated = " ".join(
-            part for part in visible_parts if part
-        ).strip()
+    try:
+        with pipeline._utterance_lock:
+            if pipeline._stop_event.is_set() or pipeline._llm_busy.is_set():
+                return
 
-        if not accumulated:
-            return
+            visible_parts = [
+                *pipeline._pending_transcript_parts,
+                text.strip(),
+            ]
+            accumulated = " ".join(
+                part for part in visible_parts if part
+            ).strip()
 
-        try:
-            bridge.set_text(accumulated, OvState.STREAMING)
-        except Exception as exc:
-            print(f"Error mostrando transcripción parcial: {exc}")
+            if not accumulated:
+                return
+
+            try:
+                bridge.set_text(accumulated, OvState.STREAMING)
+            except Exception as exc:
+                print(f"Error mostrando transcripción parcial: {exc}")
+
+    finally:
+        pipeline._response_lock.release()
 
 
 def on_final_transcription(pipeline, text: str) -> None:
@@ -221,45 +228,46 @@ def run_transcription_worker(
             if pipeline._stop_event.is_set():
                 continue
 
-            try:
-                chunks: list[str] = []
+            with pipeline._response_lock:
+                try:
+                    chunks: list[str] = []
 
-                for fragment in pipeline.llm_client.generate_stream(
-                    transcription,
-                    system_context=pipeline.cfg.system_context,
-                ):
-                    if pipeline._stop_event.is_set():
-                        break
+                    for fragment in pipeline.llm_client.generate_stream(
+                        transcription,
+                        system_context=pipeline.cfg.system_context,
+                    ):
+                        if pipeline._stop_event.is_set():
+                            break
 
-                    if not fragment:
-                        continue
+                        if not fragment:
+                            continue
 
-                    chunks.append(fragment)
-                    bridge.set_text(
-                        "".join(chunks),
-                        OvState.RESPONSE,
-                    )
+                        chunks.append(fragment)
+                        bridge.set_text(
+                            "".join(chunks),
+                            OvState.RESPONSE,
+                        )
 
-                if not pipeline._stop_event.is_set():
-                    response = "".join(chunks).strip()
-                    bridge.set_text(
-                        response or "El modelo no devolvió texto.",
-                        OvState.RESPONSE,
-                    )
+                    if not pipeline._stop_event.is_set():
+                        response = "".join(chunks).strip()
+                        bridge.set_text(
+                            response or "El modelo no devolvió texto.",
+                            OvState.RESPONSE,
+                        )
 
-            except Exception as exc:
-                print(f"Error procesando intervención: {exc}")
+                except Exception as exc:
+                    print(f"Error procesando intervención: {exc}")
 
-                if not pipeline._stop_event.is_set():
-                    try:
-                        bridge.set_status(f"Error LLM: {exc}")
-                    except Exception:
-                        pass
+                    if not pipeline._stop_event.is_set():
+                        try:
+                            bridge.set_status(f"Error LLM: {exc}")
+                        except Exception:
+                            pass
 
-            finally:
-                with pipeline._utterance_lock:
-                    if pipeline._utterance_queue.empty():
-                        pipeline._llm_busy.clear()
+                finally:
+                    with pipeline._utterance_lock:
+                        if pipeline._utterance_queue.empty():
+                            pipeline._llm_busy.clear()
 
         finally:
             pipeline._utterance_queue.task_done()
