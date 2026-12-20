@@ -12,6 +12,7 @@ APP_DIR = Path(os.environ["LOCALAPPDATA"]) / "GhostLLM"
 CONFIG_FILE = APP_DIR / "config.json"
 SYSTEM_CONTEXT_FILE = APP_DIR / "system_context.txt"
 API_KEY_FILE = APP_DIR / "api_key.dpapi"
+COORDINATION_TOKEN_FILE = APP_DIR / "coordination_token.dpapi"
 DEBUG_CAPTURES_DIR = APP_DIR / "debug_captures"
 
 CONFIG_VERSION = 1
@@ -25,6 +26,7 @@ DEFAULT_PREFERENCES = {
     "strict_personal_background": False,
     "empty_system_context": False,
     "click_through": False,
+    "coordination_base_url": "http://127.0.0.1:8780",
 }
 
 CONTEXT_TEMPLATE = (
@@ -131,15 +133,16 @@ def _make_blob(data: bytes):
     return blob, buffer
 
 
-def save_api_key(api_key: str) -> None:
-    """Encrypt and save the API key using Windows DPAPI."""
-    if not api_key:
-        raise ValueError("La API key no puede estar vacía.")
+
+def _protect_secret(secret: str, description: str, target_file: Path) -> None:
+    """Encrypt and save a secret using Windows DPAPI."""
+    if not secret:
+        raise ValueError("El secreto no puede estar vacío.")
 
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-    source, buffer = _make_blob(api_key.encode("utf-8"))
+    source, buffer = _make_blob(secret.encode("utf-8"))
     encrypted = DATA_BLOB()
 
     crypt32.CryptProtectData.argtypes = [
@@ -159,7 +162,7 @@ def save_api_key(api_key: str) -> None:
     try:
         success = crypt32.CryptProtectData(
             ctypes.byref(source),
-            "GhostLLM API key",
+            description,
             None,
             None,
             None,
@@ -170,8 +173,8 @@ def save_api_key(api_key: str) -> None:
         if not success:
             raise ctypes.WinError(ctypes.get_last_error())
 
-        APP_DIR.mkdir(parents=True, exist_ok=True)
-        API_KEY_FILE.write_bytes(
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(
             ctypes.string_at(encrypted.pbData, encrypted.cbData)
         )
 
@@ -180,15 +183,15 @@ def save_api_key(api_key: str) -> None:
             kernel32.LocalFree(encrypted.pbData)
 
 
-def load_api_key() -> str:
-    """Decrypt the saved API key using Windows DPAPI."""
-    if not API_KEY_FILE.exists():
+def _unprotect_secret(source_file: Path) -> str:
+    """Decrypt a secret previously saved using Windows DPAPI."""
+    if not source_file.exists():
         return ""
 
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-    encrypted, buffer = _make_blob(API_KEY_FILE.read_bytes())
+    encrypted, buffer = _make_blob(source_file.read_bytes())
     decrypted = DATA_BLOB()
 
     crypt32.CryptUnprotectData.argtypes = [
@@ -227,3 +230,36 @@ def load_api_key() -> str:
     finally:
         if decrypted.pbData:
             kernel32.LocalFree(decrypted.pbData)
+
+
+def save_api_key(api_key: str) -> None:
+    """Encrypt and save the Gemini API key."""
+    _protect_secret(
+        api_key,
+        "GhostLLM API key",
+        API_KEY_FILE,
+    )
+
+
+def load_api_key() -> str:
+    """Decrypt the saved Gemini API key."""
+    return _unprotect_secret(API_KEY_FILE)
+
+
+def save_coordination_token(token: str) -> None:
+    """Encrypt and save the coordination backend token."""
+    if not token:
+        if COORDINATION_TOKEN_FILE.exists():
+            COORDINATION_TOKEN_FILE.unlink()
+        return
+
+    _protect_secret(
+        token,
+        "GhostLLM coordination token",
+        COORDINATION_TOKEN_FILE,
+    )
+
+
+def load_coordination_token() -> str:
+    """Decrypt the saved coordination backend token."""
+    return _unprotect_secret(COORDINATION_TOKEN_FILE)

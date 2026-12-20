@@ -26,6 +26,8 @@ from orchestrator.pipeline_audio import (
 )
 from orchestrator.pipeline_capture import run_capture_job
 from orchestrator.pipeline_ocr import run_ocr_worker
+from orchestrator.interaction_controller import InteractionController
+from orchestrator.operation_mode import OperationModeDetector
 
 # Modificadores y teclas virtuales Win32
 MOD_ALT = 0x0001
@@ -118,6 +120,7 @@ class OverlayPipeline:
         audio_capture: AudioCapture | None = None,
         stt_client: GeminiLiveSpeechToTextClient | None = None,
         llm_client: ApiLlmClient | None = None,
+        interaction_controller: InteractionController | None = None,
     ) -> None:
         self.overlay_cfg = overlay_cfg or OverlayConfig(
             x=80,
@@ -134,6 +137,8 @@ class OverlayPipeline:
         self.audio_capture = audio_capture
         self.stt_client = stt_client
         self.llm_client = llm_client
+        self.interaction_controller = interaction_controller
+        self.operation_mode_detector = OperationModeDetector()
 
         self._events: queue.Queue[int] = queue.Queue()
         self._stop_event = threading.Event()

@@ -138,6 +138,45 @@ La solución separa la interacción directa con el sistema operativo de la lógi
 - Evaluar la fidelidad del OCR y la reconstrucción de la estructura espacial del texto, especialmente sobre código fuente.
 - Evaluar el rendimiento y el comportamiento del pipeline bajo carga.
 
+## Integración experimental con Agent Coordination Lab
+
+GhostLLM incorpora un cliente inicial para comunicarse con el servicio HTTP local de [Agent Coordination Lab](https://github.com/norbymezz/agent-coordination-lab). En esta integración, GhostLLM actúa como interfaz de escritorio y voz; la interpretación de operaciones, planificación, aprobación, autorización, ejecución y verificación corresponden al backend.
+
+La integración es experimental y parcial. Su objetivo inmediato es probar el flujo local para la operación inicial `create_slide_from_text`, no ofrecer control general de aplicaciones.
+
+### Configuración
+
+- URL base configurable desde la ventana de configuración. Valor predeterminado: `http://127.0.0.1:8780`.
+- Token de autenticación del backend, enviado como bearer token.
+- El token de coordinación se almacena cifrado mediante Windows DPAPI en `%LOCALAPPDATA%\GhostLLM\coordination_token.dpapi`.
+- La sesión de interacción y las aprobaciones no se persisten actualmente; el controlador mantiene su estado en memoria.
+
+El contrato HTTP y el comportamiento del servidor se documentan en [`docs/local-http-api.md`](https://github.com/norbymezz/agent-coordination-lab/blob/feat/sequential-executor-e3/docs/local-http-api.md).
+
+### Flujo implementado
+
+- Activación del modo operativo mediante la frase exacta `manejador de office puedes venir`.
+- Desactivación mediante la frase exacta `office manager tomatelas`. Volver al modo conversación no cancela una ejecución ya iniciada.
+- Creación de sesión y envío de instrucciones al backend.
+- Respuesta a solicitudes de parámetros faltantes.
+- Presentación del estado de la solicitud y de la necesidad de aprobación.
+- Aprobación explícita del plan, separada del inicio de ejecución; también existe una operación secuencial de aprobar e iniciar.
+- Envío de decisiones explícitas sobre consentimientos pendientes.
+- Solicitud de cancelación y consulta posterior del estado.
+
+El resolver de voz reconoce un conjunto limitado de expresiones en infinitivo, como `aprobar el plan`, `aprobar y ejecutar`, `ejecutar` y `cancelar`. Las respuestas afirmativas aisladas no se interpretan como aprobación del plan ni como consentimiento. La autorización genérica se admite únicamente cuando existe un solo consentimiento pendiente.
+
+### Limitaciones actuales
+
+- No hay consulta periódica autónoma (*polling*) durante la ejecución. La actualización del estado es bajo demanda.
+- No hay recuperación de sesión, solicitud o aprobación después de reiniciar GhostLLM.
+- La presentación de consentimientos es parcial; todavía no expone de forma completa y estructurada todos los datos de alcance, persistencia y reversibilidad.
+- No se implementaron todavía las formas imperativas acordadas para voz (`aprobá el plan`, `ejecutalo`) ni el rechazo explícito de un plan pendiente.
+- No existe un mecanismo para seleccionar por ordinal un consentimiento cuando hay varios pendientes; una autorización genérica ambigua se rechaza.
+- El cliente distingue errores HTTP, de conexión y de protocolo, pero todavía no implementa recuperación automática ante respuestas ambiguas ni reintentos seguros.
+- Las pruebas del cliente HTTP utilizan un servidor simulado y las del controlador utilizan clientes falsos. No equivalen a una prueba integral contra una instancia real de Agent Coordination Lab.
+
+Estas limitaciones son trabajo pendiente de la integración y no deben interpretarse como capacidades verificadas.
 ## Hitos
 
 - Implementación inicial del overlay y su comunicación C/Python.

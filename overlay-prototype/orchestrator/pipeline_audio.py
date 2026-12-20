@@ -7,6 +7,11 @@ import webrtcvad
 import time
 
 from orchestrator.bridge import OverlayBridge, OvState
+from orchestrator.operation_mode import ModeAction, OperationMode
+from orchestrator.operation_intent_resolver import (
+    IntentType,
+    OperationIntentResolver,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -213,11 +218,56 @@ def on_final_transcription(pipeline, text: str) -> None:
         ):
             _schedule_transcription_flush_locked(pipeline)
 
+def _refresh_operational_state(controller):
+    """Refresh the current request and pending consents."""
+    state = controller.current_state()
+
+    if state is not None:
+        if state.status == "executing":
+            controller.refresh_execution()
+        else:
+            controller.refresh()
+
+    if controller.session_id is not None:
+        controller.get_consents()
+
+    return controller.current_state()
+
+def _format_interaction_state(state) -> str:
+    lines = []
+
+    if state is not None:
+        lines.append(f"Estado: {state.status}")
+
+        if state.question:
+            lines.append(state.question)
+
+        if state.missing_parameters:
+            lines.append(
+                "Parámetros pendientes: "
+                + ", ".join(state.missing_parameters)
+            )
+
+        if state.requires_approval:
+            lines.append("El plan requiere aprobación.")
+
+        if state.requires_consent:
+            lines.append(
+                f"Consentimientos pendientes: "
+                f"{len(state.pending_consents)}"
+            )
+
+        if state.terminal:
+            lines.append("La solicitud alcanzó un estado terminal.")
+
+    return "\n".join(lines) or "No hay una solicitud activa."
 
 def run_transcription_worker(
     pipeline,
     bridge: OverlayBridge,
 ) -> None:
+    resolver = OperationIntentResolver()
+
     while True:
         transcription = pipeline._utterance_queue.get()
 
@@ -229,7 +279,132 @@ def run_transcription_worker(
                 continue
 
             with pipeline._response_lock:
+                detector = pipeline.operation_mode_detector
+                controller = pipeline.interaction_controller
+
                 try:
+                    action = detector.detect_final_utterance(
+                        transcription
+                    )
+
+                    if action is ModeAction.ACTIVATED:
+                        if controller is None:
+                            bridge.set_status(
+                                "Modo operativo no disponible: "
+                                "controlador no configurado."
+                            )
+                            continue
+
+                        try:
+                            controller.start_session()
+                            detector.confirm_activation()
+
+                            bridge.set_status("Modo operativo activado.")
+                            bridge.set_text(
+                                "Estoy escuchando solicitudes de operaciones.",
+                                OvState.RESPONSE,
+                            )
+
+                        except Exception as exc:
+                            logger.exception(
+                                "No se pudo activar el modo operativo"
+                            )
+                            bridge.set_status(
+                                f"No se pudo activar el modo operativo: {exc}"
+                            )
+
+                        continue
+
+                    if action is ModeAction.DEACTIVATED:
+                        detector.confirm_deactivation()
+
+                        bridge.set_status(
+                            "Modo operativo desactivado. "
+                            "Volviendo a conversación."
+                        )
+                        bridge.set_text(
+                            "Modo conversación.",
+                            OvState.RESPONSE,
+                        )
+                        continue
+
+                    if detector.mode is OperationMode.OPERATIONAL:
+                        if controller is None:
+                            bridge.set_status(
+                                "Modo operativo sin controlador disponible."
+                            )
+                            continue
+
+                        state = _refresh_operational_state(controller)
+                        intent = resolver.resolve(transcription, state)
+
+                        if intent.type is IntentType.NONE:
+                            bridge.set_text(
+                                intent.reason or "No se reconoció una acción válida.",
+                                OvState.RESPONSE,
+                            )
+                            continue
+
+                        if intent.type is IntentType.NEW_REQUEST:
+                            state = controller.submit(intent.text)
+
+                        elif intent.type is IntentType.RESPOND_TO_REQUEST:
+                            state = controller.respond_to_request(intent.text)
+
+                        elif intent.type is IntentType.APPROVE_PLAN:
+                            controller.approve_request()
+                            bridge.set_text(
+                                "Plan aprobado. Esperando la orden de ejecución.",
+                                OvState.RESPONSE,
+                            )
+                            continue
+
+                        elif intent.type is IntentType.APPROVE_AND_START:
+                            controller.approve_and_start()
+                            state = controller.current_state()
+
+                        elif intent.type is IntentType.START_EXECUTION:
+                            controller.start_execution()
+                            state = controller.current_state()
+
+                        elif intent.type is IntentType.APPROVE_CONSENT:
+                            controller.respond_to_consent(
+                                intent.consent_request_id,
+                                "approved",
+                            )
+                            state = controller.current_state()
+
+                        elif intent.type is IntentType.DENY_CONSENT:
+                            controller.respond_to_consent(
+                                intent.consent_request_id,
+                                "denied",
+                            )
+                            state = controller.current_state()
+
+                        elif intent.type is IntentType.REFRESH_STATUS:
+                            state = controller.current_state()
+
+                            if state is not None:
+                                if state.status == "executing":
+                                    state = controller.refresh_execution()
+                                else:
+                                    state = controller.refresh()
+
+                        elif intent.type is IntentType.CANCEL_EXECUTION:
+                            controller.cancel_execution()
+                            bridge.set_text(
+                                "Solicitud de cancelación enviada.",
+                                OvState.RESPONSE,
+                            )
+                            continue
+
+                        bridge.set_text(
+                            _format_interaction_state(state),
+                            OvState.RESPONSE,
+                        )
+                        continue
+
+                    # Modo conversación: conservar Gemini actual.
                     chunks: list[str] = []
 
                     for fragment in pipeline.llm_client.generate_stream(
@@ -256,13 +431,15 @@ def run_transcription_worker(
                         )
 
                 except Exception as exc:
-                    print(f"Error procesando intervención: {exc}")
+                    logger.exception("Error procesando intervención")
 
                     if not pipeline._stop_event.is_set():
-                        try:
+                        if detector.mode is OperationMode.CONVERSATION:
                             bridge.set_status(f"Error LLM: {exc}")
-                        except Exception:
-                            pass
+                        else:
+                            bridge.set_status(
+                                f"Error de coordinación: {exc}"
+                            )
 
                 finally:
                     with pipeline._utterance_lock:
@@ -271,7 +448,6 @@ def run_transcription_worker(
 
         finally:
             pipeline._utterance_queue.task_done()
-
 
 def stop_live_audio(pipeline) -> None:
     errors = []

@@ -18,6 +18,8 @@ from orchestrator.config_window import show_config_window
 from orchestrator.session_context import build_system_context
 from orchestrator.session_storage import DEBUG_CAPTURES_DIR
 from orchestrator.logging_config import setup_logging
+from orchestrator.coordination_client import CoordinationClient
+from orchestrator.interaction_controller import InteractionController
 
 def main() -> None:
     log_file = setup_logging()
@@ -54,6 +56,13 @@ def main() -> None:
     audio_capture = SystemAudioCapture() if options.audio_source == "system" else MicrophoneCapture()
     stt_client = GeminiLiveSpeechToTextClient(api_key=options.api_key)
     llm_client = GeminiClient(api_key=options.api_key)
+    coordination_client = CoordinationClient(
+        base_url=options.coordination_base_url,
+        token=options.coordination_token,
+    )
+    interaction_controller = InteractionController(
+        coordination_client
+    )
     pipeline = OverlayPipeline(
         overlay_cfg=overlay_cfg,
         pipeline_cfg=pipeline_cfg,
@@ -65,6 +74,7 @@ def main() -> None:
         audio_capture=audio_capture,
         stt_client=stt_client,
         llm_client=llm_client,
+        interaction_controller=interaction_controller,
     )
     pipeline.run()
 
