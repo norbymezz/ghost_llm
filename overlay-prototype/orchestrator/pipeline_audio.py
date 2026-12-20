@@ -249,6 +249,37 @@ def _format_interaction_state(state) -> str:
             )
 
         if state.requires_approval:
+            plan = state.plan or {}
+
+            descriptions = {
+                item["operation"]: item
+                for item in state.plan_descriptions
+            }
+
+            for operation in plan.get("operations", []):
+                operation_name = operation.get("operation")
+                info = descriptions.get(operation_name, {})
+
+                lines.append(
+                    info.get("description") or str(operation_name or "")
+                )
+
+                parameter_descriptions = {
+                    parameter["name"]: parameter
+                    for parameter in info.get("parameters", [])
+                }
+
+                for name, value in operation.get("parameters", {}).items():
+                    parameter = parameter_descriptions.get(name, {})
+                    detail = parameter.get("description")
+
+                    line = f"{name} = {value}"
+
+                    if detail:
+                        line += f" — {detail}"
+
+                    lines.append(line)
+
             lines.append("El plan requiere aprobación.")
 
         if state.requires_consent:

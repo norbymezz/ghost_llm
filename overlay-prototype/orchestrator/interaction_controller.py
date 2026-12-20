@@ -36,6 +36,7 @@ class InteractionState:
     error_code: str | None
     pending_consents: tuple[dict[str, Any], ...]
     requires_consent: bool
+    plan_descriptions: tuple[dict[str, Any], ...] = ()
 
 
 class ActiveRequestError(RuntimeError):
@@ -515,6 +516,47 @@ class InteractionController:
                 "error_code must be a string or null."
             )
 
+        plan_description = request.get("plan_description")
+        descriptions: list[dict[str, Any]] = []
+
+        if plan_description is not None:
+            if not isinstance(plan_description, dict):
+                raise CoordinationProtocolError(
+                    "plan_description must be an object or null."
+                )
+
+            operations = plan_description.get("operations")
+            if not isinstance(operations, list):
+                raise CoordinationProtocolError(
+                    "plan_description must contain an operations list."
+                )
+
+            for item in operations:
+                if (
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("operation"), str)
+                    or not item["operation"]
+                    or not isinstance(item.get("description"), str)
+                    or not isinstance(item.get("parameters"), list)
+                ):
+                    raise CoordinationProtocolError(
+                        "Invalid operation description."
+                    )
+
+                for parameter in item["parameters"]:
+                    if (
+                        not isinstance(parameter, dict)
+                        or not isinstance(parameter.get("name"), str)
+                        or not isinstance(parameter.get("data_type"), str)
+                        or not isinstance(parameter.get("required"), bool)
+                        or not isinstance(parameter.get("description"), str)
+                    ):
+                        raise CoordinationProtocolError(
+                            "Invalid parameter description."
+                        )
+
+                descriptions.append(item)
+
         return InteractionState(
             session_id=session_id,
             request_id=request["request_id"],
@@ -531,4 +573,5 @@ class InteractionController:
             pending_consents=pending_consents,
             requires_consent=bool(pending_consents),
             plan_approved=plan_approved,
+            plan_descriptions=tuple(descriptions or ()),
         )
