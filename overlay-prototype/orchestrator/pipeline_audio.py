@@ -13,6 +13,10 @@ from orchestrator.operation_intent_resolver import (
     IntentType,
     OperationIntentResolver,
 )
+from orchestrator.interaction_trace import (
+    reset_interaction_id,
+    set_interaction_id,
+)
 
 logger = logging.getLogger(__name__)
 
