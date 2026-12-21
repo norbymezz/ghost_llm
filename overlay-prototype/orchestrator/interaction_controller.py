@@ -339,6 +339,47 @@ class InteractionController:
             self.get_consents()
             return result
 
+    def reject_request(self) -> InteractionState:
+        """Reject the current pending plan without starting or cancelling execution."""
+        with self._lock:
+            session_id, request = self._require_current_request(
+                "awaiting_approval"
+            )
+
+            if not isinstance(request.get("plan"), dict):
+                raise CoordinationProtocolError(
+                    "A rejection request must contain a plan object."
+                )
+
+            result = self._client.reject_request(
+                session_id,
+                request["request_id"],
+            )
+
+            self._validate_matching_request(
+                result,
+                request["request_id"],
+            )
+
+            if result.get("status") != "rejected":
+                raise CoordinationProtocolError(
+                    "Backend did not confirm plan rejection."
+                )
+
+            if result.get("error_code") != "plan_rejected":
+                raise CoordinationProtocolError(
+                    "Backend returned an invalid rejection error_code."
+                )
+
+            self._current_request = result
+            self._clear_approval()
+
+            return self._build_state(
+                result,
+                session_id,
+                self._pending_consents,
+            )
+
     def cancel_execution(self) -> dict[str, Any]:
         """Request cancellation without assuming it has completed."""
         with self._lock:

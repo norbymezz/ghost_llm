@@ -19,6 +19,7 @@ class IntentType(Enum):
     DENY_CONSENT = "deny_consent"
     REFRESH_STATUS = "refresh_status"
     CANCEL_EXECUTION = "cancel_execution"
+    REJECT_PLAN = "reject_plan"
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,12 @@ class OperationIntentResolver:
         "cancel": {
             "cancelar",
             "cancelar ejecucion",
+        },
+        "reject": {
+            "rechaza",
+            "rechaza el plan",
+            "rechazar",
+            "rechazar el plan",
         },
     }
 
@@ -181,6 +188,13 @@ class OperationIntentResolver:
                 return OperationIntent(IntentType.CANCEL_EXECUTION)
             return self._invalid_state(
                 "No hay una ejecución activa que pueda cancelarse."
+            )
+
+        if command == "reject":
+            if status == "awaiting_approval":
+                return OperationIntent(IntentType.REJECT_PLAN)
+            return self._invalid_state(
+                "No hay un plan pendiente de aprobación que pueda rechazarse."
             )
 
         return self._none("Comando no reconocido.")

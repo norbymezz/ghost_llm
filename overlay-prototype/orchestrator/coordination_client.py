@@ -333,6 +333,20 @@ class CoordinationClient:
             body={"decision": decision},
         )
 
+    def reject_request(
+        self,
+        session_id: str,
+        request_id: str,
+    ) -> dict:
+        session_id = self._quote_id(session_id)
+        request_id = self._quote_id(request_id)
+
+        return self._request(
+            "POST",
+            f"/v1/sessions/{session_id}/requests/{request_id}/rejection",
+            body={},
+        )
+
     def cancel_execution(
         self,
         session_id: str,

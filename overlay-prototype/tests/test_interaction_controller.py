@@ -130,6 +130,18 @@ class FakeClient:
             "cancellation": "accepted",
         }
 
+    def reject_request(self, session_id, request_id):
+        self.calls.append(("reject_request", session_id, request_id))
+
+        result = self.requests[request_id].copy()
+        result.update({
+            "status": "rejected",
+            "error_code": "plan_rejected",
+        })
+        self.requests[request_id] = result
+
+        return result.copy()
+
 
 def test_start_session_creates_only_one_session():
     client = FakeClient()
@@ -457,6 +469,54 @@ def test_cancel_execution_rejects_wrong_state():
 
     with pytest.raises(InvalidInteractionStateError):
         controller.cancel_execution()
+
+def test_reject_request_updates_current_state():
+    client = FakeClient()
+    controller = InteractionController(client)
+
+    controller.submit("Crear documento")
+    controller.respond_to_request("Informe")
+
+    state = controller.reject_request()
+
+    assert state.status == "rejected"
+    assert state.error_code == "plan_rejected"
+    assert state.terminal is True
+
+    assert client.calls[-1] == (
+        "reject_request",
+        "session-1",
+        "request-1",
+    )
+
+
+def test_reject_request_rejects_wrong_state():
+    client = FakeClient()
+    controller = InteractionController(client)
+
+    controller.submit("Crear documento")
+
+    with pytest.raises(InvalidInteractionStateError):
+        controller.reject_request()
+
+    assert not any(
+        call[0] == "reject_request"
+        for call in client.calls
+    )
+
+
+def test_reject_request_clears_local_approval():
+    client = FakeClient()
+    controller = InteractionController(client)
+
+    controller.submit("Crear documento")
+    controller.respond_to_request("Informe")
+    controller.approve_request()
+
+    state = controller.reject_request()
+
+    assert state.status == "rejected"
+    assert state.plan_approved is False
 
 def test_current_state_includes_pending_consents():
     client = FakeClient()

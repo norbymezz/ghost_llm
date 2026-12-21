@@ -452,6 +452,9 @@ def run_transcription_worker(
                                 else:
                                     state = controller.refresh()
 
+                        elif intent.type is IntentType.REJECT_PLAN:
+                            state = controller.reject_request()
+
                         elif intent.type is IntentType.CANCEL_EXECUTION:
                             controller.cancel_execution()
                             bridge.set_text(

@@ -227,3 +227,36 @@ def test_start_execution_rejects_state_without_approval_information(resolver):
     intent = resolver.resolve("ejecutar", state)
 
     assert intent.type is IntentType.NONE
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "rechazá",
+        "rechazá el plan",
+        "rechazar",
+        "rechazar el plan",
+    ],
+)
+def test_reject_plan(resolver, text):
+    state = make_state("awaiting_approval")
+
+    intent = resolver.resolve(text, state)
+
+    assert intent.type is IntentType.REJECT_PLAN
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "awaiting_parameters",
+        "executing",
+        "completed",
+        None,
+    ],
+)
+def test_reject_plan_requires_pending_approval(resolver, status):
+    state = make_state(status) if status is not None else None
+
+    intent = resolver.resolve("rechazá", state)
+
+    assert intent.type is IntentType.NONE

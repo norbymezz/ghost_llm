@@ -130,6 +130,14 @@ class FakeHandler(BaseHTTPRequestHandler):
                 "run_id": "run-1",
                 "cancellation": "accepted",
             })
+        elif self.path == (
+            "/v1/sessions/session-1/requests/request-1/rejection"
+        ):
+            self._send(200, {
+                "request_id": "request-1",
+                "status": "rejected",
+                "error_code": "plan_rejected",
+            })
         else:
             self._send(404, {
                 "error": {
@@ -348,7 +356,24 @@ def test_cancel_execution(server):
     assert request["body"] == {}
     assert request["authorization"] == "Bearer test-token"
 
+def test_reject_request(server):
+    client = CoordinationClient(server, token="test-token")
 
+    result = client.reject_request("session-1", "request-1")
+
+    assert result == {
+        "request_id": "request-1",
+        "status": "rejected",
+        "error_code": "plan_rejected",
+    }
+
+    request = FakeHandler.requests[-1]
+    assert request["method"] == "POST"
+    assert request["path"] == (
+        "/v1/sessions/session-1/requests/request-1/rejection"
+    )
+    assert request["body"] == {}
+    assert request["authorization"] == "Bearer test-token"
 
 def test_http_logs_include_interaction_id_and_payload_without_token(server, caplog):
     caplog.set_level(logging.INFO, logger="orchestrator.coordination_client")
