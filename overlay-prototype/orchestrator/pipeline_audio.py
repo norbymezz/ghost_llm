@@ -463,10 +463,10 @@ def run_transcription_worker(
                         logger.info(
                             "[COORDINATION] INTERACTION_STATE interaction_id=%s request_id=%s status=%s missing_parameters=%r error_code=%s",
                             interaction_id,
-                            state.request_id if state else None,
-                            state.status if state else None,
-                            state.missing_parameters if state else (),
-                            state.error_code if state else None,
+                            getattr(state, "request_id", None),
+                            getattr(state, "status", None),
+                            getattr(state, "missing_parameters", ()),
+                            getattr(state, "error_code", None),
                         )
                         bridge.set_text(
                             _format_interaction_state(state),
