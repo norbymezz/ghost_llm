@@ -153,6 +153,18 @@ La integración es experimental y parcial. Su objetivo inmediato es probar el fl
 
 El contrato HTTP y el comportamiento del servidor se documentan en [`docs/local-http-api.md`](https://github.com/norbymezz/agent-coordination-lab/blob/feat/sequential-executor-e3/docs/local-http-api.md).
 
+### Diagnóstico de la integración
+
+El log persistente se guarda en:
+
+```text
+%LOCALAPPDATA%\\GhostLLM\\logs\\ghost_llm.log
+```
+
+Los eventos de coordinación incluyen marca temporal con precisión de milisegundos e identificador `interaction_id`. Permiten correlacionar la intervención procesada, la intención reconocida, las solicitudes HTTP, sus respuestas y el estado resultante.
+
+Se registran los cuerpos JSON enviados y las respuestas recibidas para facilitar el diagnóstico. El token Bearer no se registra; los textos dictados y las rutas incluidas en ellos sí pueden aparecer en el archivo local.
+
 ### Flujo implementado
 
 - Activación del modo operativo mediante la frase exacta `manejador de office puedes venir`.
