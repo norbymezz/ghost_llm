@@ -2,9 +2,16 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
+
+from orchestrator.interaction_trace import get_interaction_id
+
+
+logger = logging.getLogger(__name__)
 
 
 class CoordinationClientError(Exception):
@@ -127,13 +134,45 @@ class CoordinationClient:
             method=method,
         )
 
+        interaction_id = get_interaction_id()
+        started_at = time.monotonic()
+        logger.info(
+            "[COORDINATION] HTTP_REQUEST interaction_id=%s method=%s path=%s body=%r",
+            interaction_id,
+            method,
+            path,
+            body,
+        )
+
         try:
             with urlopen(request, timeout=self._timeout) as response:
-                return self._decode_response(response.read())
+                response_body = response.read()
+                payload = self._decode_response(response_body)
+                elapsed_ms = round((time.monotonic() - started_at) * 1000)
+                logger.info(
+                    "[COORDINATION] HTTP_RESPONSE interaction_id=%s method=%s path=%s status=%s elapsed_ms=%s payload=%r",
+                    interaction_id,
+                    method,
+                    path,
+                    response.status,
+                    elapsed_ms,
+                    payload,
+                )
+                return payload
 
         except HTTPError as exc:
             response_body = exc.read()
             error = self._decode_error(response_body)
+            elapsed_ms = round((time.monotonic() - started_at) * 1000)
+            logger.warning(
+                "[COORDINATION] HTTP_RESPONSE interaction_id=%s method=%s path=%s status=%s elapsed_ms=%s error=%r",
+                interaction_id,
+                method,
+                path,
+                exc.code,
+                elapsed_ms,
+                error,
+            )
             raise CoordinationHTTPError(
                 status=exc.code,
                 code=error["code"],
@@ -142,6 +181,14 @@ class CoordinationClient:
             ) from None
 
         except (URLError, TimeoutError, OSError) as exc:
+            elapsed_ms = round((time.monotonic() - started_at) * 1000)
+            logger.exception(
+                "[COORDINATION] HTTP_FAILURE interaction_id=%s method=%s path=%s elapsed_ms=%s",
+                interaction_id,
+                method,
+                path,
+                elapsed_ms,
+            )
             raise CoordinationConnectionError(
                 f"Could not connect to coordination server: {exc}"
             ) from exc
