@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,10 @@ from orchestrator.coordination_client import (
     CoordinationClientError,
     CoordinationConnectionError,
     CoordinationHTTPError,
+)
+from orchestrator.interaction_trace import (
+    reset_interaction_id,
+    set_interaction_id,
 )
 
 
@@ -342,3 +347,29 @@ def test_cancel_execution(server):
     )
     assert request["body"] == {}
     assert request["authorization"] == "Bearer test-token"
+
+
+
+def test_http_logs_include_interaction_id_and_payload_without_token(server, caplog):
+    caplog.set_level(logging.INFO, logger="orchestrator.coordination_client")
+    client = CoordinationClient(server, token="secret-test-token")
+    trace_token = set_interaction_id("interaction-123")
+
+    try:
+        client.submit_request("session-1", "Guardar en D:\\salida\\ventas.pptx")
+    finally:
+        reset_interaction_id(trace_token)
+
+    messages = [record.getMessage() for record in caplog.records]
+
+    assert any(
+        "HTTP_REQUEST interaction_id=interaction-123" in message
+        and "Guardar en D:\\\\salida\\\\ventas.pptx" in message
+        for message in messages
+    )
+    assert any(
+        "HTTP_RESPONSE interaction_id=interaction-123" in message
+        and "status=201" in message
+        for message in messages
+    )
+    assert "secret-test-token" not in caplog.text
