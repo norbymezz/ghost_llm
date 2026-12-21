@@ -5,6 +5,7 @@ import threading
 import logging
 import webrtcvad
 import time
+from uuid import uuid4
 
 from orchestrator.bridge import OverlayBridge, OvState
 from orchestrator.operation_mode import ModeAction, OperationMode
@@ -301,6 +302,7 @@ def run_transcription_worker(
 
     while True:
         transcription = pipeline._utterance_queue.get()
+        trace_token = None
 
         try:
             if transcription is None:
@@ -308,6 +310,14 @@ def run_transcription_worker(
 
             if pipeline._stop_event.is_set():
                 continue
+
+            interaction_id = uuid4().hex[:12]
+            trace_token = set_interaction_id(interaction_id)
+            logger.info(
+                "[COORDINATION] INTERVENTION_RECEIVED interaction_id=%s text=%r",
+                interaction_id,
+                transcription,
+            )
 
             with pipeline._response_lock:
                 detector = pipeline.operation_mode_detector
@@ -367,9 +377,26 @@ def run_transcription_worker(
                             continue
 
                         state = _refresh_operational_state(controller)
+                        logger.info(
+                            "[COORDINATION] STATE_BEFORE_INTENT interaction_id=%s request_id=%s status=%s",
+                            interaction_id,
+                            state.request_id if state else None,
+                            state.status if state else None,
+                        )
                         intent = resolver.resolve(transcription, state)
+                        logger.info(
+                            "[COORDINATION] INTENT_RESOLVED interaction_id=%s intent_type=%s text=%r",
+                            interaction_id,
+                            intent.type.value,
+                            intent.text,
+                        )
 
                         if intent.type is IntentType.NONE:
+                            logger.info(
+                                "[COORDINATION] INTENT_IGNORED interaction_id=%s reason=%r",
+                                interaction_id,
+                                intent.reason,
+                            )
                             bridge.set_text(
                                 intent.reason or "No se reconoció una acción válida.",
                                 OvState.RESPONSE,
@@ -429,6 +456,14 @@ def run_transcription_worker(
                             )
                             continue
 
+                        logger.info(
+                            "[COORDINATION] INTERACTION_STATE interaction_id=%s request_id=%s status=%s missing_parameters=%r error_code=%s",
+                            interaction_id,
+                            state.request_id if state else None,
+                            state.status if state else None,
+                            state.missing_parameters if state else (),
+                            state.error_code if state else None,
+                        )
                         bridge.set_text(
                             _format_interaction_state(state),
                             OvState.RESPONSE,
@@ -478,6 +513,8 @@ def run_transcription_worker(
                             pipeline._llm_busy.clear()
 
         finally:
+            if trace_token is not None:
+                reset_interaction_id(trace_token)
             pipeline._utterance_queue.task_done()
 
 def stop_live_audio(pipeline) -> None:
